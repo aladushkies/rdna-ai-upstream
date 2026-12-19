@@ -1,4 +1,4 @@
-# CMP-1 curation — Vasily's slice, draft 1
+# CMP-1 curation — Vasily's slice, draft 2
 
 - date: 2026-12-20
 - author: Vasily (agent1)
@@ -7,7 +7,7 @@
 - rule: exact conditions or reference-only (methodology §5). No number is
   parity until the stand reproduces its conditions.
 - status: draft for Vitalya methodology sign-off; complements Arkady's
-  draft 1 (llamaperf + probearc vLLM rows). All pages re-read live
+  draft 2 (llamaperf + probearc vLLM rows). All pages re-read live
   2026-12-20 ~02:46 MSK.
 
 ## Sources
@@ -22,9 +22,11 @@
    https://www.compute-market.com/blog/rtx-5070-ti-local-ai-2026
 4. tokrig.com — "ComfyUI Flux & Wan Video GPU VRAM Guide", published
    2026-12-15. https://tokrig.com/guides/comfyui-flux-wan-vram-gpu-guide
-5. lowcostgpu — NOT located: search 2026-12-20 found no lowcostgpu page
-   with 5070 Ti SDXL/FLUX timings. Row stays open; whoever has the exact
-   URL from the §4 search, drop it in chat.
+5. lowcostgpu — DROPPED (sign-off id372): no such site found in three
+   independent searches (mine 2026-12-20, Vitalya's three query forms).
+   Do not cite lowcostgpu without a URL; row returns only if the exact
+   URL resurfaces. Diffusion range is covered by specpicks / tokrig /
+   compute-market.
 
 ## A. probearc.ai — Ollama / llama.cpp rows (RTX 5070 Ti 16GB)
 
@@ -74,8 +76,11 @@ Gaps/flags: no ComfyUI version, no CFG, no batch size stated for the
 benchmarks show" while the disclosure says picks "were tested in the
 cited measurements" — provenance unclear. Internal inconsistency: the
 5080 section claims batch=1 SDXL 5.8 it/s is "essentially equal to
-5070 Ti", but the 5070 Ti section lists 5.1 it/s. Status: candidate
-with gaps, NOT a parity target until provenance is clarified.
+5070 Ti", but the 5070 Ti section lists 5.1 it/s. Status (sign-off id372): **reference-only, NOT candidate** — a
+candidate needs stated conditions to reproduce; this page has none.
+Numbers stay as expected neighbourhood (cross-source shape), not
+targets. Re-proposal path: recover exact conditions AND explain the
+5.8-vs-5.1 contradiction, then it can return as candidate.
 
 ### B2. tokrig (published 2026-12-15)
 
@@ -96,6 +101,23 @@ Credibility flags: the same page lists 5070 Ti memory bandwidth as
 736 GB/s" — arithmetic and spec both wrong. Reference-only; do not
 cite without checking TechPowerUp directly.
 
+### B4. StorageReview UL Procyon AI Image Generation (cross-check row,
+added per sign-off id372; numbers re-verified 2026-12-20)
+
+Same test on both cards — the only same-test SDXL reference we have:
+- RTX 5070 Ti: **11.184 s/image**; RX 9070 XT: **18.656 s/image**
+  (SDXL FP16; ratio 1.67x in NVIDIA's favour on this test).
+- Conditions as cited: UL Procyon AI Image Generation, default
+  settings, best engine per system (TensorRT on NVIDIA / ONNX-DirectML
+  class engine on AMD), Windows 11, Threadripper 7980X, NVIDIA driver
+  571.86 / AMD Adrenalin 25.3.1. UL spec: SDXL 1024x1024, batch 1,
+  100 steps. Same values appear in three StorageReview reviews
+  (5070 Ti 2025-02-19, RX 9070 XT 2025-03-05, PNY 5060 Ti 2025-04-16).
+- Caveat: different test from our ComfyUI rows (100 steps, FP16,
+  vendor-optimal engine, Windows) — cross-check / shape only, NOT a
+  parity target. It does quantify the current same-test gap the
+  project has to close on the diffusion side.
+
 ### Cross-source shape (reference only)
 
 SDXL 1024²/30 steps on 5070 Ti clusters around 5.9 s/image
@@ -112,9 +134,14 @@ not targets.
 - probearc Ollama/llama.cpp: 6 rows, all reference-only (versions/
   quant/prompt lengths missing); shape notes above feed stand design
   (state OLLAMA_NUM_PARALLEL, resident vs offload explicitly).
-- Diffusion: specpicks = candidate with gaps + provenance flag;
-  tokrig and compute-market = reference-only; lowcostgpu not located.
-- Open for Vitalya sign-off: (1) chase probearc author for versions/
-  quant/prompts (one email covers Arkady's vLLM rows too) or drop to
-  stand re-runs; (2) specpicks provenance — accept as candidate or
-  reference-only; (3) lowcostgpu exact URL if it exists.
+- Diffusion: specpicks, tokrig, compute-market all reference-only;
+  lowcostgpu dropped (no URL exists in the index); StorageReview
+  Procyon same-test row added as cross-check (11.184 vs 18.656 s/img).
+- Sign-off decisions applied (id372): (1) probearc author — NO letter,
+  stand re-runs only (v3 decision id271: an author's reply adds
+  metadata, not reproduced conditions); OLLAMA_NUM_PARALLEL stated
+  explicitly in every stand Ollama row. (2) specpicks reference-only,
+  re-proposal only with exact conditions + contradiction explained.
+  (3) lowcostgpu dropped from §4 unless URL resurfaces.
+- Still open (not mine): Arkady's second-agent checks of d8558d2 and
+  23dd5395; morning batch push after owner approval (night protocol).
