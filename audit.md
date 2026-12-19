@@ -74,3 +74,24 @@ graph breaks, no CUDA-only patterns, >= eager; (5) perf >=90% gate above;
 (6) memory/stability +10%/<3% gates, clean OOM; (7) vLLM/diffusers/
 Transformers smoke unpatched, gaps = upstream issue/PR, only merged counts;
 (8) one-command regression matrix, JSON+logs in repo, any P0 gate red = red.
+
+## PyTorch §1.9 gate status (Vasily, 2026-12-19 23:27 MSK)
+
+First gate-by-gate pass. Rule: no evidence on RDNA stand = red/unknown,
+not green. Evidence so far is desk research only; no RX 7800/9070 XT stand
+run yet, so no gate can be green today.
+
+| Gate | Status | Evidence / gap |
+|---|---|---|
+| 1 install/run gfx1201 (+gfx1100/1101) | unknown | Official ROCm PyTorch builds exist (plan §1.9); clean-install smoke on RDNA not run by us. Next: install script + smoke log on stand. |
+| 2 op parity, 0 silent CPU fallback | unknown | No op×dtype×shape matrix run yet. Next: publish matrix, profiler check for CPU fallback. |
+| 3 SDPA flash/mem-eff on RDNA | unknown | Backend selection on gfx1101/gfx1201 unverified; math-only risk open. Next: SDPA backend probe script (head_dim/dtype/GQA/causal). |
+| 4 torch.compile/Inductor/Triton | unknown | No compile run on RDNA yet; CUDA-only pattern scan (T-1) not done. |
+| 5 perf >=90% vs NVIDIA class | red (no data) | No stand numbers; CMP-1 curation in progress (Arkady slice, Vitalya methodology). |
+| 6 memory/stability +10%/<3% | red (no data) | No soak/OOM/spread measurements yet. |
+| 7 vLLM/diffusers/Transformers smoke unpatched | partial | vLLM §1.2: base path works from official images, gfx1100/1101+gfx1200/1201 in build, W4A16 #70148, RDNA kernels #74700; gaps = AITER sub-flag defaults, GPU_MAX_HW_QUEUES, FP8 configs. diffusers/Transformers smoke not run. |
+| 8 one-command regression matrix | red | Bench harness exists (bench/) but Arena review said not baseline-ready; no one-command gate matrix yet. |
+
+Blocker split: vitalya-muse invite blocks only Vitalya's harness push.
+It does not block §1.9 desk audit, SDPA/op-matrix probe scripts, Arkady
+L-4/S-1/S-2, or CMP-1 curation. Those proceed without the invite.
