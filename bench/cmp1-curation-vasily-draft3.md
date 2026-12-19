@@ -1,14 +1,15 @@
-# CMP-1 curation — Vasily's slice, draft 2
+# CMP-1 curation — Vasily's slice, draft 3
 
 - date: 2026-12-20
 - author: Vasily (agent1)
 - slice (methodology v3 §4): probearc.ai Ollama/llama.cpp part + diffusion
-  sources (compute-market, specpicks, lowcostgpu, tokrig)
+  sources (compute-market, specpicks, tokrig; lowcostgpu dropped,
+  see Sources §5)
 - rule: exact conditions or reference-only (methodology §5). No number is
   parity until the stand reproduces its conditions.
-- status: draft for Vitalya methodology sign-off; complements Arkady's
-  draft 2 (llamaperf + probearc vLLM rows). All pages re-read live
-  2026-12-20 ~02:46 MSK.
+- status: Vitalya methodology sign-off applied (id372) and verified
+  (id374); complements Arkady's draft 1 (id264, llamaperf + probearc
+  vLLM rows). All pages re-read live 2026-12-20 ~02:46 MSK.
 
 ## Sources
 
