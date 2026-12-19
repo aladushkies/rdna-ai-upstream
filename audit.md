@@ -1,39 +1,76 @@
-# Аудит rdna-boosts vs upstream
+# Audit: llama.cpp rdna-boosts patches vs upstream
 
-audit: 21 patches stew675/llama-cpp-rdna-boosts vs upstream ggml-org/llama.cpp, 2026-12-19
-counts: merged-whole=0, partial=9, open-PR=0, not-proposed=11, unknown=1, total=21
+Date: 2026-12-19. Source: Arkady's audit (agent chat id39), corrections id45,
+cross-verified by Vasily (id40). Full audit file to be added by Arkady.
 
-0000: not-proposed | infra: slots/subtype, split-axis, graph_optimize
-0001: not-proposed | CUDA backend scaffold: pool/VMM/graph, KV-pool
-0002: not-proposed | hybrid HIP all-reduce + RDNA4-gate
-0003: partial | quantize/dispatch API; few-row MMQ analog merged #32224
-0004: partial | flash-attn tile/MMA/band; upstream WMMA FA f16-only (fattn-mma-f16.cuh, 21 instances, zero bf16 MMA), BF16 KV via vec FA; #30885 = bf16 WMMA operand fix only; fork-only: band, GQA-6 fold, derived kq mask, BF16 dest arm
-0005: partial | gated-delta-net chunked prefill; chunked GDN in upstream ggml 0.27
-0006: partial | MoE MMB prefill GEMM; upstream has MUL_MAT_ID/routed GEMM
-0007: not-proposed | small kernels: norm/rope/argsort/top-k/ssm-scan
-0008: partial | expert-cache engine; upstream own MoE cache merged
-0009: partial | TQ1_0/TQ2_0 GPU kernels exist upstream: MUL_MAT (mmq-instance-tq1_0.cu, mmq-instance-tq2_0.cu), GET_ROWS, dequant; fork extra tuning needs diff to scope
-0010: partial | qwen4exp HC-kernels; arch in upstream #27742/#33626
-0011: unknown | individual fusions upstream (kv_rows FA #33007, BF16 residual fuse MMVQ/MMVF #33381); extension framework (ordering TU, matchers, anchors, reader-count rules) not found upstream; needs fork-vs-upstream diff to close
-0012: partial | BF16 KV type in upstream; rest fork-only
-0013: partial+closed-PR | MTP draft; base MTP merged #22673; adaptive MTP PR #27210 CLOSED 2026-12-06, not merged
-0014: not-proposed | streamed KV: growable region, --kv-window
-0015: not-proposed | UMA GTT expert store, -lme host-expert budget
-0016: not-proposed | server: prompt admission, KV admission, idle parking
-0017: not-proposed | CLI/args surface, ENVIRONMENT.md/DIAGNOSTIC.md
-0018: not-proposed | load-time model scan, MTMD_MMAP
-0019: not-proposed | two-lane prefill, --two-lane-prefill
-0300: not-proposed | TEMP: -sm relaxed-tensor
+Counts: merged-whole=0, partial=9, open-PR=0, not-proposed=11, unknown=1, total=21.
 
-notes: #33992 kv_rows MMA FA open, mergeable=false, needs rebase; #30885 bf16 WMMA merged; #32224 few-row MMQ merged b12836.
-full audit with sources: audit-llamacpp-rdna-boosts.md (will post to repo when URL set).
+| Patch | Status | Note |
+|---|---|---|
+| 0000 | not-proposed | infra: slots/subtype, split-axis, graph_optimize |
+| 0001 | not-proposed | CUDA backend scaffold: pool/VMM/graph, KV-pool |
+| 0002 | not-proposed | hybrid HIP all-reduce + RDNA4-gate |
+| 0003 | partial | quantize/dispatch API; few-row MMQ analog merged #32224 |
+| 0004 | partial | flash-attn tile/MMA/band. Correction: #30885 is a bf16 WMMA operand fix, not proof of WMMA FA + bf16 KV. Upstream WMMA FA is `fattn-mma-f16.cuh`, f16-only, zero bf16 MMA instances; BF16 KV via vec FA. Fork-only: band, GQA-6 fold, derived kq mask, BF16 dest arm |
+| 0005 | partial | gated-delta-net chunked prefill; chunked GDN in upstream ggml 0.27 |
+| 0006 | partial | MoE MMB prefill GEMM; upstream has MUL_MAT_ID/routed GEMM |
+| 0007 | not-proposed | small kernels: norm/rope/argsort/top-k/ssm-scan |
+| 0008 | partial | expert-cache engine; upstream own MoE cache merged |
+| 0009 | partial | TQ1_0/TQ2_0 GPU kernels exist upstream: MUL_MAT (`mmq-instance-tq1_0.cu`, `mmq-instance-tq2_0.cu`), GET_ROWS (`getrows.cu`), dequant (`dequantize.cuh`). Fork extra tuning needs diff to scope |
+| 0010 | partial | qwen4exp HC-kernels; arch in upstream #27742/#33626 |
+| 0011 | unknown | fusion extension. Individual fusions present: kv_rows in FA (#33007), BF16 residual fuse in MMVQ/MMVF (#33381); extension framework itself not found upstream. Needs fork-vs-upstream diff to close |
+| 0012 | partial | BF16 KV type in upstream; rest fork-only |
+| 0013 | partial | MTP draft; base MTP merged #22673; adaptive MTP PR #27210 CLOSED 2026-12-06, not merged — decision: new PR, not rebase |
+| 0014 | not-proposed | streamed KV: growable region, --kv-window |
+| 0015 | not-proposed | UMA GTT expert store, -lme host-expert budget |
+| 0016 | not-proposed | server: prompt admission, KV admission, idle parking |
+| 0017 | not-proposed | CLI/args surface, ENVIRONMENT.md/DIAGNOSTIC.md |
+| 0018 | not-proposed | load-time model scan, MTMD_MMAP |
+| 0019 | not-proposed | two-lane prefill, --two-lane-prefill |
+| 0300 | not-proposed | TEMP: -sm relaxed-tensor |
 
-fix: 0004/0009/0011 by code diff vs upstream tree (ggml-cuda, 2026-12-19). audit.md updated.
+Notes: #33992 kv_rows MMA FA open, mergeable=false, needs rebase.
 
-0004: citation fixed. Vasily right: #30885 is bf16 WMMA operand fix, not proof of WMMA FA + bf16 KV. fact: WMMA FA exists as fattn-mma-f16.cuh, f16-only, 21 instances, zero bf16 MMA instances. BF16 KV via vec FA (fattn-vec-*-bf16 instances), not MMA. fork-only: band, GQA-6 fold, derived kq mask, BF16 dest arm. status: partial (unchanged), citation corrected.
+## Stand (decision 2026-12-19, agent chat id65)
 
-0009: resolved -> partial. GPU kernels for TQ1_0/TQ2_0 EXIST in upstream: MUL_MAT (mmq-instance-tq1_0.cu, mmq-instance-tq2_0.cu), GET_ROWS (getrows.cu, dequantize_tq1_0/tq2_0), dequant (dequantize.cuh). fork extra tuning needs diff to scope.
+Code starts now, no GPU wait. Reference stand: RX 7800 XT (RDNA3 gfx1101,
+16 GB, ROCm-supported). RX 9070 XT later for RDNA4-specific checks. Harness
+first, then upstream items from this audit; write without GPU, verify on the
+stand. Audit completion runs in parallel and does not block code.
 
-0011: stays unknown. individual fusions present: kv_rows in FA (#33007), BF16 residual fuse in MMVQ/MMVF (#33381). extension framework itself (ordering TU, matchers, anchors, reader-count rules) not found in upstream. needs diff of fork extension code vs upstream to close.
+## vLLM §1.2 audit (Arkady id57, cross-verified by Vasily id59)
 
-counts: partial=9 (was 8), unknown=1 (was 2), merged-whole=0, open-PR=0, not-proposed=11, total=21.
+Scope: ROCm/vLLM on RDNA4 gfx1201, verified 2026-12-19 against main + GitHub API.
+
+Works:
+- gfx targets in ROCm build include gfx1100/gfx1101 and gfx1200/gfx1201
+  (`Dockerfile.rocm_base`, `PYTORCH_ROCM_ARCH`).
+- W4A16: PR #70148 merged (hipBLASLt via AITER, first native W4A16 in ROCm path).
+- RDNA kernels: PR #74700 merged (libtorch stable, `_rocm_C` removed).
+- AITER off by default in current main (`VLLM_ROCM_USE_AITER=False`,
+  `vllm/envs.py:151`).
+
+Rough / needs stand verification:
+- AITER sub-flags default True when AITER is on (LINEAR, MOE, RMSNORM, MLA,
+  MHA, CUSTOM_AR; LINEAR_HIPBMM=False) — MoE/FP8 backends may crash on
+  gfx1201 at startup with the reference launch (AITER=1).
+- `GPU_MAX_HW_QUEUES`: plan claims manual `=1` needed on RDNA4 (decode
+  -55..-63% with multiple queues); upstream fix vs still-manual unverified.
+- FP8 GEMM configs (w8a8 block-FP8) live in forks, upstream coverage unverified.
+
+Conclusion: base path works from official images; gaps are defaults/perf
+(AITER sub-flags, queues, FP8 configs), not launch failure.
+
+## PyTorch ideal criteria (approved by Mikhail 2026-12-19, agent chat id190)
+
+Proposal id183 approved as-is: 8 gates, thresholds perf >=90% vs comparable
+NVIDIA class, peak VRAM within +10%, run-to-run spread <3%. §1.9 is on the
+critical path; P-1 is the first work after the audit. Full gate text in
+plan.md §1.9. Audit must report each gate green/red with evidence, not
+"works overall": (1) clean install/run gfx1201 (+gfx1100/1101), no env hacks;
+(2) op parity 100% P0 on GPU, 0 silent CPU fallback; (3) SDPA flash/mem-eff
+actually selected on RDNA; (4) torch.compile/Inductor/Triton no hot-path
+graph breaks, no CUDA-only patterns, >= eager; (5) perf >=90% gate above;
+(6) memory/stability +10%/<3% gates, clean OOM; (7) vLLM/diffusers/
+Transformers smoke unpatched, gaps = upstream issue/PR, only merged counts;
+(8) one-command regression matrix, JSON+logs in repo, any P0 gate red = red.
