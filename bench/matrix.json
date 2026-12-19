@@ -1,0 +1,262 @@
+{
+  "version": 1,
+  "defaults": {
+    "repeats": 3,
+    "timeout_s": 21600
+  },
+  "vllm_env": {
+    "VLLM_ROCM_USE_AITER": "1",
+    "VLLM_ROCM_USE_AITER_RMSNORM": "0",
+    "GPU_MAX_HW_QUEUES": "1",
+    "comment": "Plan §1.2 values; validate on the stand."
+  },
+  "cells": [
+    {
+      "engine": "llama.cpp",
+      "backend": "hip",
+      "model": "Qwen/Qwen3-8B",
+      "quant": "FP8",
+      "ctx": "pp512",
+      "batch": 1,
+      "repeats": 3,
+      "expected_sha256": null,
+      "notes": "gfx1101 RX 7800 XT"
+    },
+    {
+      "engine": "llama.cpp",
+      "backend": "vulkan",
+      "model": "Qwen/Qwen3-8B",
+      "quant": "Q4_K_M",
+      "ctx": "pp512",
+      "batch": 1,
+      "repeats": 3,
+      "expected_sha256": null,
+      "notes": "gfx1101 RX 7800 XT"
+    },
+    {
+      "engine": "vllm",
+      "model": "Qwen/Qwen3-8B",
+      "quant": "FP8",
+      "ctx": "pp512",
+      "batch": 1,
+      "repeats": 3,
+      "expected_sha256": null,
+      "notes": "gfx1101 RX 7800 XT"
+    },
+    {
+      "engine": "llama.cpp",
+      "backend": "hip",
+      "model": "Qwen/Qwen3-8B",
+      "quant": "FP16",
+      "ctx": "pp2048",
+      "batch": 1,
+      "repeats": 3,
+      "expected_sha256": null,
+      "notes": "Проверить влезание на 16 ГБ"
+    },
+    {
+      "engine": "llama.cpp",
+      "backend": "hip",
+      "model": "Qwen/Qwen3-8B",
+      "quant": "Q4_K_M",
+      "ctx": "pp2048",
+      "batch": 1,
+      "repeats": 3,
+      "expected_sha256": null,
+      "notes": "gfx1101 RX 7800 XT"
+    },
+    {
+      "engine": "vllm",
+      "model": "Qwen/Qwen3-8B",
+      "quant": "Q4_K_M",
+      "ctx": "pp2048",
+      "batch": 1,
+      "repeats": 3,
+      "expected_sha256": null,
+      "notes": "gfx1101 RX 7800 XT"
+    },
+    {
+      "engine": "llama.cpp",
+      "backend": "hip",
+      "model": "Qwen/Qwen2.5-Coder-14B-Instruct",
+      "quant": "Q4_K_M",
+      "ctx": "pp512",
+      "batch": 1,
+      "repeats": 3,
+      "expected_sha256": null,
+      "notes": "gfx1101 RX 7800 XT"
+    },
+    {
+      "engine": "llama.cpp",
+      "backend": "vulkan",
+      "model": "Qwen/Qwen2.5-Coder-14B-Instruct",
+      "quant": "Q4_K_M",
+      "ctx": "pp2048",
+      "batch": 1,
+      "repeats": 3,
+      "expected_sha256": null,
+      "notes": "gfx1101 RX 7800 XT"
+    },
+    {
+      "engine": "vllm",
+      "model": "Qwen/Qwen2.5-Coder-14B-Instruct",
+      "quant": "Q4_K_M",
+      "ctx": "pp512",
+      "batch": 1,
+      "repeats": 3,
+      "expected_sha256": null,
+      "notes": "gfx1101 RX 7800 XT"
+    },
+    {
+      "engine": "llama.cpp",
+      "backend": "hip",
+      "model": "Qwen/Qwen3-14B",
+      "quant": "Q4_K_M",
+      "ctx": "pp2048",
+      "batch": 1,
+      "repeats": 3,
+      "expected_sha256": null,
+      "notes": "gfx1101 RX 7800 XT"
+    },
+    {
+      "engine": "vllm",
+      "model": "Qwen/Qwen3-14B",
+      "quant": "Q4_K_M",
+      "ctx": "pp512",
+      "batch": 1,
+      "repeats": 3,
+      "expected_sha256": null,
+      "notes": "gfx1101 RX 7800 XT"
+    },
+    {
+      "engine": "llama.cpp",
+      "backend": "vulkan",
+      "model": "Qwen/Qwen3-14B",
+      "quant": "Q4_K_M",
+      "ctx": "pp2048",
+      "batch": 1,
+      "repeats": 3,
+      "expected_sha256": null,
+      "notes": "gfx1101 RX 7800 XT"
+    },
+    {
+      "engine": "llama.cpp",
+      "backend": "hip",
+      "model": "openai/gpt-oss-20b",
+      "quant": "MXFP4",
+      "ctx": "pp512",
+      "batch": 1,
+      "repeats": 3,
+      "expected_sha256": null,
+      "notes": "Проверить влезание (~13 ГБ)"
+    },
+    {
+      "engine": "vllm",
+      "model": "openai/gpt-oss-20b",
+      "quant": "MXFP4",
+      "ctx": "pp2048",
+      "batch": 1,
+      "repeats": 3,
+      "expected_sha256": null,
+      "notes": "Проверить влезание (~13 ГБ)"
+    },
+    {
+      "engine": "diffusers",
+      "model": "stabilityai/stable-diffusion-xl-base-1.0",
+      "quant": "fp16",
+      "ctx": "1024x1024",
+      "batch": 1,
+      "steps": 30,
+      "resolution": "1024x1024",
+      "repeats": 3,
+      "expected_sha256": null,
+      "notes": "gfx1101 RX 7800 XT"
+    },
+    {
+      "engine": "diffusers",
+      "model": "black-forest-labs/FLUX.1-dev",
+      "quant": "fp8",
+      "ctx": "1024x1024",
+      "batch": 1,
+      "steps": 30,
+      "resolution": "1024x1024",
+      "repeats": 3,
+      "expected_sha256": null,
+      "notes": "gfx1101 RX 7800 XT"
+    },
+    {
+      "engine": "diffusers",
+      "model": "runwayml/stable-diffusion-v1-5",
+      "quant": "fp16",
+      "ctx": "512x512",
+      "batch": 1,
+      "steps": 30,
+      "resolution": "512x512",
+      "repeats": 3,
+      "expected_sha256": null,
+      "notes": "gfx1101 RX 7800 XT"
+    },
+    {
+      "engine": "llama.cpp",
+      "backend": "hip",
+      "model": "Qwen/Qwen3-8B",
+      "quant": "FP8",
+      "ctx": "pp512",
+      "batch": 1,
+      "repeats": 3,
+      "expected_sha256": null,
+      "status": "stand-pending",
+      "gpu": "gfx1201",
+      "notes": "RX 9070 XT позже"
+    },
+    {
+      "engine": "vllm",
+      "model": "Qwen/Qwen3-14B",
+      "quant": "Q4_K_M",
+      "ctx": "pp2048",
+      "batch": 1,
+      "repeats": 3,
+      "expected_sha256": null,
+      "status": "stand-pending",
+      "gpu": "gfx1201",
+      "notes": "RX 9070 XT позже"
+    },
+    {
+      "engine": "llama.cpp",
+      "backend": "hip",
+      "model": "Qwen/Qwen3-30B-A3B",
+      "quant": "Q4_K_M",
+      "ctx": "pp512",
+      "batch": 1,
+      "repeats": 3,
+      "expected_sha256": null,
+      "status": "mi300x-only",
+      "gpu": "MI300X",
+      "notes": "Только MI300X; исключено из nightly"
+    },
+    {
+      "engine": "llama.cpp",
+      "backend": "hip",
+      "model": "Qwen/Qwen3-32B",
+      "quant": "Q4_K_M",
+      "ctx": "pp2048",
+      "batch": 1,
+      "repeats": 3,
+      "expected_sha256": null,
+      "status": "mi300x-only",
+      "gpu": "MI300X",
+      "notes": "Только MI300X; исключено из nightly"
+    },
+    {
+      "engine": "llama.cpp",
+      "backend": "hip",
+      "model": "Gemma 4 26B-A4B",
+      "quant": "UD-IQ4_XS",
+      "ctx": "pp2048",
+      "batch": 1,
+      "repeats": 3,
+      "expected_sha256": null,
+      "notes": "CMP-1 B1 parity candidate (Vitalya sign-off id269): llama.cpp build 9024, FA flags, KV q8_0/q4_0, tg64; 5070 Ti ref pp2048 5951 / tg64 137.7; 16GB VRAM fit check at first stand run"
+    }
+  ]
+}

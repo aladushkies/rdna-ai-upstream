@@ -1,0 +1,9 @@
+# S-1 constraints.txt — torch pin for the RDNA image (draft 4)
+# Generate the pin from the base image BEFORE building (S-1 doc, step 0):
+#   docker run --rm vllm/vllm-openai-rocm:v0.34.0-rocm100 \
+#     python3 -c "import torch; print('torch==' + torch.__version__)" > constraints.txt
+# Then uncomment the pin line below and fill in the base image's version.
+# Do NOT pin the 10.2-stack torch (2.14.0+rocm10.2.0) here — the rocm100
+# base ships a ROCm 10.0 torch, and a hardcoded 10.2 pin would fail the
+# build (Vasily id279 item 4).
+# torch==<base-image-torch-version>

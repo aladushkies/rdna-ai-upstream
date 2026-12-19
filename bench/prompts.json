@@ -1,0 +1,9 @@
+{
+  "llm": [
+    {"id": "code-completion", "prompt": "Complete this Python function in one line: def square(x):"},
+    {"id": "fact", "prompt": "What is the capital of France? Answer with one word."},
+    {"id": "translation", "prompt": "Translate to English in a few words: Buenos días."}
+  ],
+  "diffusion": {"prompt": "A small red fox sitting under a pine tree, soft morning light", "seed": 20261219}
+}
+
