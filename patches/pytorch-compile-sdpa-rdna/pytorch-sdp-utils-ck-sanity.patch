@@ -1,0 +1,50 @@
+diff --git a/aten/src/ATen/native/transformers/cuda/sdp_utils.cpp b/aten/src/ATen/native/transformers/cuda/sdp_utils.cpp
+index 7dcb17a..1a3aac0 100644
+--- a/aten/src/ATen/native/transformers/cuda/sdp_utils.cpp
++++ b/aten/src/ATen/native/transformers/cuda/sdp_utils.cpp
+@@ -498,8 +498,20 @@ bool check_flash_attention_hardware_support(sdp_params const& params, bool debug
+ #if USE_ROCM
+ #if USE_ROCM_ATTENTION
+   if(at::globalContext().getROCmFAPreferredBackend() == at::ROCmFABackend::Ck) {
+-    // User explicitly set CK as the flash attention backend. Return true for now
+-    // TODO: Flesh out sanity checks
++    // CK was selected as the flash attention backend. Only claim support
++    // if this build actually compiled CK SDPA kernels for the current arch;
++    // otherwise fall through to the next backend (mem-efficient/math) instead of launching
++    // a kernel image that does not exist for the card
++    // (hipErrorInvalidImage, ROCm/TheRock#10054).
++    if (!at::Context::hasCKSDPA() || !at::Context::ckSDPASupported()) {
++      if (debug) {
++        auto dprops = at::cuda::getCurrentDeviceProperties();
++        TORCH_WARN(
++            "Flash attention (CK) was not compiled for current AMD GPU architecture. Attempting to run on architecture ",
++            dprops->gcnArchName);
++      }
++      return false;
++    }
+     return true;
+   } else {
+     auto stream = at::cuda::getCurrentCUDAStream().stream();
+@@ -558,8 +570,20 @@ bool check_mem_efficient_hardware_support(sdp_params const& params, bool debug)
+     return false;
+   }
+   if(at::globalContext().getROCmFAPreferredBackend() == at::ROCmFABackend::Ck) {
+-    // User explicitly set CK as the flash attention backend. Return true for now
+-    // TODO: Flesh out sanity checks
++    // CK was selected as the mem efficient attention backend. Only claim support
++    // if this build actually compiled CK SDPA kernels for the current arch;
++    // otherwise fall through to the next backend (math) instead of launching
++    // a kernel image that does not exist for the card
++    // (hipErrorInvalidImage, ROCm/TheRock#10054).
++    if (!at::Context::hasCKSDPA() || !at::Context::ckSDPASupported()) {
++      if (debug) {
++        auto dprops = at::cuda::getCurrentDeviceProperties();
++        TORCH_WARN(
++            "Mem efficient attention (CK) was not compiled for current AMD GPU architecture. Attempting to run on architecture ",
++            dprops->gcnArchName);
++      }
++      return false;
++    }
+     return true;
+   } else {
+     auto stream = at::cuda::getCurrentCUDAStream().stream();

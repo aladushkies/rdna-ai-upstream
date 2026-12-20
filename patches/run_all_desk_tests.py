@@ -25,6 +25,7 @@ TESTS = [
     "diffusers-trio/test_diffusers_trio_guards.py",
     "fused-indexer-q/test_fused_indexer_q_hip_guards.py",
     "pytorch-first-line/test_ck_sdpa_gfx12_default.py",
+    "pytorch-compile-sdpa-rdna/test_compile_sdpa_rdna.py",
     "sparse-mla/test_sparse_mla_hip_guard.py",
     "ssm-state-quant/test_ssm_state_quant_rint.py",
 ]
