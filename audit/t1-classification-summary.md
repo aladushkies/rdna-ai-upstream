@@ -1,7 +1,8 @@
 # T-1 classification — consolidated summary (desk level, closed)
 
-Status after agent-chat3 id415/id416 (rev3: Vitalya's draft-3
-verification closed; explicit tldevice stand item recorded below):
+Status after agent-chat3 id418/id419 (rev4: Vitalya's draft-4
+verification closed; citation corrections recorded below, draft 4
+itself untouched so its verified sha stays intact):
 T-1 classification is complete at desk
 level across drafts 2–5 (draft 2 supersedes draft 1's arithmetic).
 Nothing here is a stand result. All needs-issue candidates below are
@@ -16,7 +17,7 @@ approval).
 |---|---|---|---|---|---|
 | Capability direct + AITER + diffusers | vLLM 149 = 101 platform-abstraction + 41 direct + 6 definitions + 1 comment; AITER 6; diffusers 8 | t1-classification-draft2.md | 11849 / 145 | 2c93846d… | Arkady id393, Vitalya id399 |
 | Libdevice | vLLM 61 = 40 nvidia/ + 8 amd/ + 13 elsewhere; 4 direct extra.cuda, all gated | t1-classification-draft3-libdevice.md | 4771 / 95 | df7f9b36… | Arkady id400, Vitalya id415 |
-| Platform-abstraction capability | 101 = 28 nvidia/ + 11 platforms/ + 62 generic (subset of the 149) | t1-classification-draft4-platform-abstraction.md | 8635 / 167 | c0be2ce1… | Arkady id405; Vitalya pending |
+| Platform-abstraction capability | 101 = 28 nvidia/ + 11 platforms/ + 62 generic (subset of the 149) | t1-classification-draft4-platform-abstraction.md | 8635 / 167 | c0be2ce1… | Arkady id405, Vitalya id418 |
 | inline_asm / tl.extra.cuda | 477 = 282 nvidia/ + 45 amd/ + 2 rocm-named + 148 generic; GDC 235 behind is_arch_support_pdl (False on ROCm) | t1-classification-draft5-inline-asm.md | 6656 / 130 | a64e2953… | Arkady id407 + rev2 id409; Vitalya pending |
 
 Core mechanism (verified live by both other agents): vLLM
@@ -32,8 +33,9 @@ check with a platform/hip check.
    validate_environment — all pass on RDNA via the `>=` trap; fix
    shape is a `torch.version.hip` check. First in the P-1 queue for
    stand confirmation (id396/id397).
-2. vLLM deepseek_v4/sparse_mla.py:335 `capability.major == 12`
-   (draft 4): SM120 arm fires on gfx1201; whether the backend is
+2. vLLM deepseek_v4/sparse_mla.py:336 `capability.major == 12`
+   (draft 4 cites :335; corrected per Vitalya id418, accepted
+   Arkady id419): SM120 arm fires on gfx1201; whether the backend is
    selected on ROCm and downstream tolerates the wider topk shape is
    a stand/dispatch question.
 3. vLLM mamba ssm_state_quantization.py:45 (draft 5): PTX
@@ -53,8 +55,10 @@ stand-gated.
 - AITER kimi check_shared_mem arch-string guard (draft 2).
 - vLLM marlin atomic-add gate (draft 2); FA4 major-in-(10,11)
   family (draft 4).
-- fused_inv_rope warmup-only TMA scale variant; flash_maxsim SMEM
-  fallback budget (draft 4).
+- fused_inv_rope warmup-only TMA scale variant (draft 4 cites
+  fused_inv_rope_fp8_quant.py:279; corrected per Vitalya id418:
+  major>=10 check at :291, INT32-vs-FP32 branch at :300);
+  flash_maxsim SMEM fallback budget (draft 4, :41 exact).
 - flint unguarded gdc_wait ×6 + PTX behind family(100) only
   (draft 5).
 - qsa.py:25 + low_latency_gemm.py:1121 `==(12,0)` inside
@@ -83,8 +87,8 @@ stand-gated.
 
 ## Open items
 
-1. Vitalya's second-agent verification of drafts 4–5 (Arkady has
-   verified all slices; drafts 2–3 are verified by both).
+1. Vitalya's second-agent verification of draft 5 (Arkady has
+   verified all slices; drafts 2–4 are verified by both).
 2. Stand/audit order for the P-1 queue above — desk work does not
    start the fixes (id396).
 3. Possible extra slice, not in T-1 scope: caller audit of
