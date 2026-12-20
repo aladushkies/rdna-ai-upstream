@@ -15,14 +15,19 @@
 By shape: tl.extra.cuda.gdc_wait 135 + gdc_launch_dependents 100
 (= 235 GDC/PDL), tl.extra.cuda.libdevice 4 (already classified in
 draft 3 — overlap, not new), tl.extra.cuda.globaltimer 2,
-inline_asm_elementwise 81, other inline_asm 155 (mostly
-llvm.inline_asm in CuTe-DSL / mono kernels).
+inline_asm_elementwise 81 (= 54 nvidia/ + 2 amd/ + 2 rocm-named
++ 23 generic; the amd/ pair is muse_spark/amd/ops/compact_moe.py
+:248/:256, AMDGCN v_exp_f32/v_rcp_f32), other inline_asm 155
+(mostly llvm.inline_asm in CuTe-DSL / mono kernels).
 
 ## The load-bearing mechanism (GDC/PDL, 235 hits)
 
-GDC hits sit behind a constexpr flag (`if launch_pdl:` 45 generic,
-`if USE_PDL:` 20, `if USE_GDC[...]` 11, `if PDL_SUPPORTED:` 5,
-LAUNCH_PDL/LAUNCH_DEPENDENTS variants) fed by
+GDC hits sit behind a constexpr flag (generic 84 = `if launch_pdl:`
+45 + `if USE_PDL:` 20 + `if USE_GDC[...]` 11 + `if PDL_SUPPORTED:`
+5 + `if LAUNCH_PDL:` 2, deepseek_v41 query_quant.py:130/:132,
++ `if LAUNCH_DEPENDENTS:` 1, flint/ops/qk_norm_rope.py:50;
+the third LAUNCH_PDL hit, query_quant.py:114, is counted
+separately below) fed by
 `current_platform.is_arch_support_pdl()`. That method defaults to
 False in platforms/interface.py:1711; only the CUDA platform
 overrides it (platforms/cuda.py:805, `has_device_capability(90)`);
@@ -42,7 +47,8 @@ reachability found.
 
 ## amd/ 45 + rocm 2 — AMD path, gated-ok
 
-33 inline_asm in amd/mono kernels (AMDGCN, the intended ROCm path)
+33 inline_asm in amd/mono kernels (AMDGCN, the intended ROCm path;
+31 other inline_asm + the 2 inline_asm_elementwise named above)
 + 12 GDC (qwen4_exp/amd/ops/hc.py 10, minimax_m3/amd/ops/
 index_topk.py 2) — all behind launch_pdl/USE_PDL constexpr fed by
 is_arch_support_pdl() = False on ROCm, see mechanism above. The 2
