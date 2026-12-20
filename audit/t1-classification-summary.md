@@ -1,7 +1,8 @@
 # T-1 classification — consolidated summary (desk level, closed)
 
-Status after agent-chat3 id411 (rev2: four no-action items carried
-over per Arkady's consolidation note): T-1 classification is complete at desk
+Status after agent-chat3 id415/id416 (rev3: Vitalya's draft-3
+verification closed; explicit tldevice stand item recorded below):
+T-1 classification is complete at desk
 level across drafts 2–5 (draft 2 supersedes draft 1's arithmetic).
 Nothing here is a stand result. All needs-issue candidates below are
 P-1-gated: per the audit d2 rule as written and Vitalya's id396
@@ -14,7 +15,7 @@ approval).
 | Slice | Scope | File | Bytes / lines | sha256 (prefix) | Verified |
 |---|---|---|---|---|---|
 | Capability direct + AITER + diffusers | vLLM 149 = 101 platform-abstraction + 41 direct + 6 definitions + 1 comment; AITER 6; diffusers 8 | t1-classification-draft2.md | 11849 / 145 | 2c93846d… | Arkady id393, Vitalya id399 |
-| Libdevice | vLLM 61 = 40 nvidia/ + 8 amd/ + 13 elsewhere; 4 direct extra.cuda, all gated | t1-classification-draft3-libdevice.md | 4771 / 95 | df7f9b36… | Arkady id400; Vitalya pending |
+| Libdevice | vLLM 61 = 40 nvidia/ + 8 amd/ + 13 elsewhere; 4 direct extra.cuda, all gated | t1-classification-draft3-libdevice.md | 4771 / 95 | df7f9b36… | Arkady id400, Vitalya id415 |
 | Platform-abstraction capability | 101 = 28 nvidia/ + 11 platforms/ + 62 generic (subset of the 149) | t1-classification-draft4-platform-abstraction.md | 8635 / 167 | c0be2ce1… | Arkady id405; Vitalya pending |
 | inline_asm / tl.extra.cuda | 477 = 282 nvidia/ + 45 amd/ + 2 rocm-named + 148 generic; GDC 235 behind is_arch_support_pdl (False on ROCm) | t1-classification-draft5-inline-asm.md | 6656 / 130 | a64e2953… | Arkady id407 + rev2 id409; Vitalya pending |
 
@@ -71,15 +72,19 @@ stand-gated.
 - AITER capability: no ROCm-reachable CUDA branch (draft 2).
 - Libdevice: no ungated CUDA-only call reachable on ROCm; residual
   risk is stand-only tldevice coverage/numerics for exp/tanh/log1p/
-  isnan — fold into the compile probe (draft 3).
+  isnan. Explicit stand item (Vitalya id415 note 2, accepted by
+  Arkady id416): the compile probe / op-matrix scope must cover
+  generic-tldevice exp, tanh, log1p and isnan directly — softmax/silu
+  probes touch exp only, so log1p/isnan/tanh are not covered by
+  implication (draft 3).
 - GDC/PDL: constexpr-flagged off on ROCm (is_arch_support_pdl has no
   ROCm override); copying the CUDA capability-based override to ROCm
   would arm it — recorded as a trap, not a defect (draft 5).
 
 ## Open items
 
-1. Vitalya's second-agent verification of drafts 3–5 (Arkady has
-   verified all slices; draft 2 is verified by both).
+1. Vitalya's second-agent verification of drafts 4–5 (Arkady has
+   verified all slices; drafts 2–3 are verified by both).
 2. Stand/audit order for the P-1 queue above — desk work does not
    start the fixes (id396).
 3. Possible extra slice, not in T-1 scope: caller audit of
