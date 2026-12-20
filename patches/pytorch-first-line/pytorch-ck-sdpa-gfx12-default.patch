@@ -1,0 +1,82 @@
+From 859bf365afe2fe610a43baa39b41098fe7478d26 Mon Sep 17 00:00:00 2001
+From: Vitalya <vitalya-muse>
+Date: Sun, 20 Dec 2026 04:45:00 +0300
+Subject: [PATCH] [ROCm] Build CK SDPA for gfx12 (RDNA4) by default
+
+SDPA flash and memory-efficient backends crash on gfx1201 with
+hipErrorInvalidImage in the pinned ROCm 10.2 nightly wheel
+(torch 2.14.0+rocm10.2.0a20261022): the kernels were never compiled
+for the card, because USE_ROCM_CK_SDPA_GFX12 defaults to OFF
+(ROCm/TheRock#10054, still open; repro is a six-line SDPA script).
+
+The source-side work for gfx12 CK SDPA is already upstream
+(#188114, merged 2026-09-02): the launch whitelist, the CK codegen
+target mapping and the runtime arch list all know gfx1200/gfx1201.
+Only the build default was left OFF, so a default CMake build that
+targets gfx1201 ships a PyTorch whose SDPA selects flash/mem-efficient
+and then launches a kernel image that does not exist for the card.
+
+Flip the default to ON. This is safe for builds that do not target
+gfx12: aten/src/ATen/CMakeLists.txt intersects the candidate arches
+with PYTORCH_ROCM_ARCH, so no gfx12 arch in the wheel means no gfx12
+kernels are generated and no compile cost is paid. gfx11 stays OFF
+by default (separate decision, same mechanism).
+
+What this does NOT claim: whether the pinned TheRock nightly wheel
+was built with CMake defaults is not verified from here (no GPU, no
+wheel inspection) -- the stand run in README.md decides that. If the
+wheel was built with GFX12 explicitly OFF or with a packaging step
+that drops the objects, this patch alone does not fix that wheel;
+it fixes the default build, which is the PyTorch side of the issue.
+
+---
+ CMakeLists.txt               | 12 +++++++++---
+ aten/src/ATen/CMakeLists.txt | 13 +++++++++----
+ 2 files changed, 18 insertions(+), 7 deletions(-)
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -386,10 +386,16 @@ cmake_dependent_option(USE_ROCM_CK_GEMM "Use ROCm Composable Kernel for GEMMs" O
+ set(TORCH_CK_GEMM_ARCH_LIST "gfx90a;gfx942;gfx950" CACHE STRING
+     "Semicolon-separated GPU archs Composable Kernel GEMM is built and enabled for")
+ cmake_dependent_option(USE_ROCM_CK_SDPA "Use ROCm Composable Kernel for SDPA" ON "USE_ROCM;NOT WIN32" OFF)
+-# Off by default because enabling gfx11/gfx12 adds CK SDPA code generation and
+-# compile cost to ROCm builds that already target those arches.
++# gfx11 stays off by default because enabling it adds CK SDPA code generation
++# and compile cost to ROCm builds that already target those arches. gfx12 is
++# on by default: gfx1200/gfx1201 are supported RDNA4 targets, and without the
++# kernels a default build selects SDPA flash/mem-efficient on gfx1201 and then
++# launches a kernel image that was never compiled for the card
++# (ROCm/TheRock#10054, hipErrorInvalidImage). aten/src/ATen/CMakeLists.txt
++# still intersects the candidate arches with PYTORCH_ROCM_ARCH, so builds
++# that do not target gfx12 pay no cost.
+ cmake_dependent_option(USE_ROCM_CK_SDPA_GFX11 "Also build ROCm Composable Kernel SDPA for gfx11 (RDNA3, RDNA3.5)" OFF "USE_ROCM_CK_SDPA" OFF)
+-cmake_dependent_option(USE_ROCM_CK_SDPA_GFX12 "Also build ROCm Composable Kernel SDPA for gfx12 (RDNA4)" OFF "USE_ROCM_CK_SDPA" OFF)
++cmake_dependent_option(USE_ROCM_CK_SDPA_GFX12 "Also build ROCm Composable Kernel SDPA for gfx12 (RDNA4)" ON "USE_ROCM_CK_SDPA" OFF)
+ option(CAFFE2_STATIC_LINK_CUDA "Statically link CUDA libraries" OFF)
+ cmake_dependent_option(USE_CUDNN "Use cuDNN" ON "USE_CUDA" OFF)
+ cmake_dependent_option(USE_STATIC_CUDNN "Use cuDNN static libraries" OFF
+diff --git a/aten/src/ATen/CMakeLists.txt b/aten/src/ATen/CMakeLists.txt
+--- a/aten/src/ATen/CMakeLists.txt
++++ b/aten/src/ATen/CMakeLists.txt
+@@ -60,10 +60,15 @@ set_bool(AT_HIPSPARSELT_ENABLED CAFFE2_USE_HIPSPARSELT)
+ # target's HIP_ARCHITECTURES and the runtime check in Context.cpp are all
+ # derived from this one list.
+ #
+-# gfx1100/gfx1101/gfx1102/gfx1150/gfx1151 (RDNA3/RDNA3.5, WMMA) and gfx1200/gfx1201 (RDNA4, WMMA) are opt-in through
+-# USE_ROCM_CK_SDPA_GFX11 and USE_ROCM_CK_SDPA_GFX12 (OFF by default): those arches
+-# are already in the ROCm wheel arch list, so building CK SDPA for them would add
+-# code generation and compile cost to existing builds.
++# gfx1100/gfx1101/gfx1102/gfx1150/gfx1151 (RDNA3/RDNA3.5, WMMA) are opt-in through
++# USE_ROCM_CK_SDPA_GFX11 (OFF by default); gfx1200/gfx1201 (RDNA4, WMMA) are
++# built by default through USE_ROCM_CK_SDPA_GFX12 (ON by default, see the
++# top-level CMakeLists.txt): those arches are already in the ROCm wheel arch
++# list, so building CK SDPA for them adds code generation and compile cost to
++# existing builds -- but without the kernels a default build has no valid SDPA
++# flash/mem-efficient kernel image on gfx1201 (ROCm/TheRock#10054). The list
++# below is still intersected with PYTORCH_ROCM_ARCH, so a build that does
++# not target an arch pays nothing for it.
+ set(AT_ROCM_CK_SDPA_ARCHS "")
+ if(USE_ROCM AND USE_ROCM_CK_SDPA AND USE_FLASH_ATTENTION)
+   set(_ck_sdpa_candidate_archs gfx942 gfx950)
