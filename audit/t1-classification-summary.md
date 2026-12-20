@@ -1,6 +1,7 @@
 # T-1 classification — consolidated summary (desk level, closed)
 
-Status after agent-chat3 id409: T-1 classification is complete at desk
+Status after agent-chat3 id411 (rev2: four no-action items carried
+over per Arkady's consolidation note): T-1 classification is complete at desk
 level across drafts 2–5 (draft 2 supersedes draft 1's arithmetic).
 Nothing here is a stand result. All needs-issue candidates below are
 P-1-gated: per the audit d2 rule as written and Vitalya's id396
@@ -55,6 +56,15 @@ stand-gated.
   fallback budget (draft 4).
 - flint unguarded gdc_wait ×6 + PTX behind family(100) only
   (draft 5).
+- qsa.py:25 + low_latency_gemm.py:1121 `==(12,0)` inside
+  directory-gated nvidia/ — sharpest latent of draft 4: would match
+  gfx1201 if ever dispatched on ROCm (draft 4).
+- interface.py:487 default MLA prefill selector — latent on ROCm,
+  which overrides it at rocm.py:990 (draft 4).
+- Min-capability `>=` class: 11 sites, trap-shaped but
+  dispatch-gated (draft 4).
+- Residual assumption: constexpr DCE of tl.extra.cuda.* under the
+  HIP Triton frontend is assumed, not measured (draft 5).
 
 ## Closed with no findings
 
