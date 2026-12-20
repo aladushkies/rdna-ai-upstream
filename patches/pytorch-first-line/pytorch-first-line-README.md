@@ -72,50 +72,37 @@ backends unavailable and fall back to MATH».
    механизм, отдельное решение, отдельный замер — не раздувать первую
    строку.
 
-### `repro_sdpa_gfx1201.py` (38 строк)
+### `repro_sdpa_gfx1201.py`
 
-Дословный минимальный repro из #10054 (исправлена только уехавшая
-в теле issue расстановка отступов `try/with`). На машине без ROCm
-torch печатает SKIP и выходит 0; на стенде с 9070 XT — прогоняет
-MATH / FLASH_ATTENTION / EFFICIENT_ATTENTION и выходит 1 при любом
-падении. Это же скрипт — решающий эксперимент для патча (см. ниже).
+Скрипт использует входные данные и три принудительных бэкенда SDPA
+из #10054. Требуется ROCm PyTorch и устройство `cuda:0` с нативной
+архитектурой `gfx1201`. При заданном `HSA_OVERRIDE_GFX_VERSION`
+или его варианте для отдельной карты скрипт завершает работу с
+ошибкой. Для успеха нужны matmul и все три вызова SDPA
+(`MATH`, `FLASH_ATTENTION`, `EFFICIENT_ATTENTION`) на этой карте.
+Код выхода 1 означает ошибку среды или одного из бэкендов.
 
-### `test_ck_sdpa_gfx12_default.py` (11 проверок, CPU)
+### `test_ck_sdpa_gfx12_default.py` (CPU)
 
-Проверяет без GPU: содержимое патча, `git apply --check` к реальным
-файлам main, семантику `cmake_dependent_option` настоящим запуском
-cmake 3.28.3 (дефолт OFF до / ON после; родитель OFF по-прежнему
-гасит опцию), и таблицу решений `AT_ROCM_CK_SDPA_ARCHS` до/после.
-Точность: таблица — симуляция логики фильтра на Python, а не исполнение
-живого фильтра `aten/src/ATen/CMakeLists.txt`; она проверяет
-рассуждение, а не сам фильтр.
+Тест проверяет Git-хеши фикстур и применяет патч в отдельной временной
+копии. CMake запускает исходные блоки опций и фильтр
+`AT_ROCM_CK_SDPA_ARCHS`, извлечённые из файлов до и после патча.
+Тест проверяет дефолты, явный выбор `gfx1201`, opt-in для gfx11,
+opt-out для gfx12, список целей Instinct и отключение родительской
+опции.
 
 ### `pytorch-CMakeLists.txt`, `pytorch-ATen-CMakeLists.txt`
 
-Копии двух реальных файлов pytorch main @ `859bf365a`, против которых
-проверяется `git apply --check`. Только фикстуры для теста, не часть
-патча.
+Две CMake-фикстуры из PyTorch
+`859bf365afe2fe610a43baa39b41098fe7478d26`, к которым применяется патч.
 
-## Как проверено (лог, 2026-12-20 ~05:00 MSK, эта VM, GPU нет)
+## Как проверить
 
-```
-$ python3 -m py_compile repro_sdpa_gfx1201.py test_ck_sdpa_gfx12_default.py
-PY_COMPILE OK
-$ python3 repro_sdpa_gfx1201.py
-SKIP: torch not importable here (No module named 'torch'); run on the RDNA stand
-$ python3 test_ck_sdpa_gfx12_default.py
-PASS patch file exists and mentions both files
-PASS patch flips GFX12 default OFF -> ON
-PASS patch leaves GFX11 default OFF (scope: gfx12 only)
-PASS patch applies cleanly to pytorch main files (git apply --check)
-PASS cmake: GFX12 default is OFF before the patch
-PASS cmake: GFX12 default is ON after the patch
-PASS cmake: parent USE_ROCM_CK_SDPA=OFF still forces GFX12 OFF
-PASS pinned wheel, BEFORE patch: gfx1201 NOT built (the #10054 hole)
-PASS pinned wheel, AFTER patch: gfx1201 built
-PASS build without gfx12 target, AFTER patch: no gfx12 cost
-PASS gfx942/gfx950 unaffected by the patch
-ALL CHECKS PASSED
+Для CPU-теста нужны Git и CMake 3.27 или новее. Из корня репозитория
+выполните команду
+
+```sh
+python3 patches/pytorch-first-line/test_ck_sdpa_gfx12_default.py
 ```
 
 Дополнительно проверено чтением исходников main (все ссылки — файлы
@@ -153,8 +140,8 @@ pytorch main на 2026-12-20):
    прогон — OK ожидается только если падающий путь был CK.
 2. **Прогон патча через полную сборку PyTorch.** Здесь нет ROCm
    toolchain и GPU; `cmake --build` всего PyTorch не выполнялся.
-   Проверены только: применимость патча, семантика опций настоящим
-   cmake и таблица решений фильтра архов.
+   CPU-тест проверяет применимость патча и запускает опции и фильтр
+   архитектур в CMake.
 3. **Числа производительности.** Патч не ускоряет ничего сам по себе —
    он делает существующий быстрый путь (CK SDPA) существующим в
    сборке. Замеры «до/после» (MATH vs FLASH на gfx1201) — на стенде,
