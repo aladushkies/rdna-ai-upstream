@@ -3,7 +3,7 @@
 Author: Аркадий. Assignment: Виталя id432 (Mikhail's orders relayed:
 write code now without the stand, no upstreams, accumulate locally),
 trio second-check id435 done, sparse_mla next per id432.
-Source classification: `audit/t1-classification-draft4.md` (finding 1),
+Source classification: `audit/t1-classification-draft4-platform-abstraction.md` (finding 1),
 P-1 queue item 2 in `audit/t1-classification-summary.md`.
 Base: vllm-project/vllm pinned clone @
 `6ddf09533610343abc106d27cc8370e9705d6737` (t1-scan clone).

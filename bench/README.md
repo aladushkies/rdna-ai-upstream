@@ -4,6 +4,8 @@ Targets RX 7800 XT (`gfx1101`, 16 GB) now and RX 9070 XT (`gfx1201`) when availa
 
 ## Usage
 
+Run the commands in this section from `bench/` (`cd bench` from the repository root), except the §1.9 runner section below.
+
 Full nightly matrix on a configured GPU stand:
 
 ```sh

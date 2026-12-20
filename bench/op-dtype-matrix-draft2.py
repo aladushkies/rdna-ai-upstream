@@ -157,6 +157,37 @@ def run_cell(torch, F, cell, device, repeats):
                     values = values.float()
                 if not torch.isfinite(values).all().item():
                     raise RuntimeError("Op output contains non-finite values")
+        # Numerical reference: rebuild the same seeded inputs on CPU.  This
+        # is not a profiler/fallback proof, but it prevents an executed op
+        # with meaningless output from being recorded as numerically ok.
+        try:
+            with torch.no_grad():
+                reference = build(torch, F, cell["op"], dtype, "cpu")()
+            reference_outputs = reference if isinstance(reference, (tuple, list)) else (reference,)
+            if len(reference_outputs) != len(outputs):
+                raise RuntimeError("CPU reference output count differs")
+            diffs = []
+            for actual, expected in zip(outputs, reference_outputs):
+                if actual.shape != expected.shape:
+                    raise RuntimeError("CPU reference output shape differs")
+                a = actual.detach().cpu()
+                e = expected.detach().cpu()
+                if a.dtype == getattr(torch, "float8_e4m3fn", None):
+                    a = a.float()
+                if e.dtype == getattr(torch, "float8_e4m3fn", None):
+                    e = e.float()
+                if a.is_complex() or e.is_complex():
+                    diff = (a - e).abs().max().item() if a.numel() else 0.0
+                elif a.is_floating_point() or e.is_floating_point():
+                    diff = (a.float() - e.float()).abs().max().item() if a.numel() else 0.0
+                else:
+                    diff = (a.long() - e.long()).abs().max().item() if a.numel() else 0
+                diffs.append(float(diff))
+            row["reference_device"] = "cpu"
+            row["max_abs_diff_vs_cpu_reference"] = max(diffs, default=0.0)
+        except Exception as ref_exc:
+            row["reference_device"] = None
+            row["reference_error"] = f"{type(ref_exc).__name__}: {ref_exc}"[:500]
         row["ok"] = True
     except Exception as exc:
         row["ok"] = False

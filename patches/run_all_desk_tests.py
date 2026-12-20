@@ -23,6 +23,7 @@ TESTS = [
     "pytorch-compile-sdpa-rdna/test_compile_sdpa_rdna.py",
     "sparse-mla/test_sparse_mla_hip_guard.py",
     "ssm-state-quant/test_ssm_state_quant_rint.py",
+    "ck-source-stack/test_verify_bundled.py",
 ]
 REPROS = [
     "diffusers-trio/repro_diffusers_trio.py",

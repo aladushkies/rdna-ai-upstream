@@ -32,7 +32,8 @@ def fixture_rows(name):
         row = dict(case, ok=True, output_device="cuda:0")
         if name == "op-dtype-matrix-draft2":
             row.update(cpu_fallback=False, output_dtype="torch.float32", ms_per_call=1.0,
-                       output_devices=["cuda:0"])
+                       output_devices=["cuda:0"], reference_device="cpu",
+                       max_abs_diff_vs_cpu_reference=0.0)
         elif name == "sdpa-probe-draft2":
             row.update(ms_per_call=1.0, max_abs_diff_vs_fp32_math=0.0)
         else:
@@ -257,3 +258,37 @@ class ProbeEvidenceTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TolerancePolicyTests(unittest.TestCase):
+    def test_absurd_differences_are_not_ok(self):
+        cases = [
+            (2, {"dtype": "fp32"}, {"ok": True, "cpu_fallback": False,
+             "output_device": "cuda:0", "output_dtype": "torch.float32",
+             "output_devices": ["cuda:0"], "ms_per_call": 1.0,
+             "max_abs_diff_vs_cpu_reference": 1e30}),
+            (3, {"dtype": "bf16"}, {"ok": True, "output_device": "cuda:0",
+             "ms_per_call": 1.0, "max_abs_diff_vs_fp32_math": 1e30}),
+            (4, {"dtype": "bf16", "dynamic": False}, {"ok": True,
+             "output_device": "cuda:0", "eager_output_device": "cuda:0",
+             "eager_ms_per_call": 2.0, "compiled_ms_per_call": 1.0,
+             "compile_first_call_s": 1.0, "speedup_vs_eager": 2.0,
+             "max_abs_diff_vs_eager": 1e30, "graph_count": 1,
+             "graph_break_count": 0}),
+        ]
+        for gate, case, row in cases:
+            with self.subTest(gate=gate):
+                status, reason = runner.assess_cell(gate, case, row, "cuda")
+                self.assertEqual(status, "red")
+                self.assertIn("exceeds", reason)
+
+    def test_gate2_without_reference_is_review_not_ok(self):
+        status, reason = runner.assess_cell(
+            2, {"dtype": "fp32"},
+            {"ok": True, "cpu_fallback": False, "output_device": "cuda:0",
+             "output_dtype": "torch.float32", "output_devices": ["cuda:0"],
+             "ms_per_call": 1.0},
+            "cuda",
+        )
+        self.assertEqual(status, "review")
+        self.assertIn("without CPU numerical reference", reason)

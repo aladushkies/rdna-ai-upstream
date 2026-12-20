@@ -45,6 +45,13 @@ MISSING_EVIDENCE = {
     8: "Complete stand matrix with JSONL and logs in the repo and second-agent review",
 }
 STACK_FIELDS = ("torch", "hip", "gpu", "capability")
+# Conservative evidence caps, not a substitute for per-op tolerance review.
+# They exist so absurd differences (for example 1e30) cannot be labelled ok.
+DIFF_LIMITS = {
+    2: {"fp32": 0.01, "fp16": 0.1, "bf16": 0.5, "fp8_e4m3": 1.0},
+    3: {"fp32": 0.01, "fp16": 0.05, "bf16": 0.1},
+    4: {"fp32": 0.1, "fp16": 1.0, "bf16": 5.0},
+}
 
 
 def install_smoke(mode):
@@ -230,8 +237,20 @@ def assess_cell(gate, case, row, mode):
         outputs = row.get("output_devices")
         if not isinstance(outputs, list) or not outputs or any(out != expected_device for out in outputs):
             return "red", "an op output is missing device evidence or on a different device"
-    if gate == 3 and not finite_number(row.get("max_abs_diff_vs_fp32_math")):
-        return "red", "missing or non-finite difference from FP32 reference"
+    if gate == 2:
+        diff = row.get("max_abs_diff_vs_cpu_reference")
+        if not finite_number(diff):
+            return "review", "executed without CPU numerical reference"
+        limit = DIFF_LIMITS[2].get(case.get("dtype"))
+        if limit is None or diff > limit:
+            return "red", f"CPU reference difference {diff} exceeds {case.get('dtype')} limit {limit}"
+    if gate == 3:
+        diff = row.get("max_abs_diff_vs_fp32_math")
+        if not finite_number(diff):
+            return "red", "missing or non-finite difference from FP32 reference"
+        limit = DIFF_LIMITS[3].get(case.get("dtype"))
+        if limit is None or diff > limit:
+            return "red", f"FP32 reference difference {diff} exceeds {case.get('dtype')} limit {limit}"
     if gate == 4:
         if row.get("eager_output_device") != expected_device:
             return "red", "eager baseline device differs from the requested device"
@@ -239,14 +258,20 @@ def assess_cell(gate, case, row, mode):
                 "eager_ms_per_call", "compiled_ms_per_call", "compile_first_call_s",
                 "speedup_vs_eager")):
             return "red", "missing or invalid compile timing"
-        if not finite_number(row.get("max_abs_diff_vs_eager")):
+        diff = row.get("max_abs_diff_vs_eager")
+        if not finite_number(diff):
             return "red", "missing or non-finite difference from eager"
+        limit = DIFF_LIMITS[4].get(case.get("dtype"))
+        if limit is None or diff > limit:
+            return "red", f"eager difference {diff} exceeds {case.get('dtype')} limit {limit}"
         if case["dynamic"] and (row.get("dynamic_second_shape_ok") is not True
                                 or row.get("dynamic_second_shape_device") != expected_device
                                 or row.get("dynamic_second_eager_device") != expected_device
                                 or not finite_number(row.get("dynamic_second_call_s"), strict=True)
                                 or not finite_number(row.get("dynamic_second_max_abs_diff_vs_eager"))):
             return "red", "second dynamic shape has no successful result on the requested device"
+        if case["dynamic"] and row["dynamic_second_max_abs_diff_vs_eager"] > DIFF_LIMITS[4][case["dtype"]]:
+            return "red", "second dynamic shape difference exceeds tolerance limit"
         if row["compiled_ms_per_call"] > row["eager_ms_per_call"]:
             return "review", "compiled execution was slower than eager"
         if (type(row.get("graph_count")) is not int or row["graph_count"] <= 0

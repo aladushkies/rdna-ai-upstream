@@ -262,13 +262,13 @@ def main():
             for key in keys:
                 values=[r["metrics"][key] for r in repeated if key in r["metrics"]]
                 if values: means[key]=statistics.mean(values); std[key]=statistics.stdev(values) if len(values)>=2 else None
-            append(outpath,{"ts":utcnow(),"cell":cell,"stack":stack,"command":"aggregate repeats","status":"ok" if all(r["status"]=="ok" for r in repeated) else ("flaky" if all(r["status"] in ("ok","flaky") for r in repeated) else "fail"),"metrics_mean":means,"metrics_stddev":std,"correctness":{"status":"pass" if all(r['correctness']['status'] in ('pass','no-reference') for r in repeated) else 'fail'},"repeats":len(repeated)})
+            append(outpath,{"ts":utcnow(),"cell":cell,"stack":stack,"command":"aggregate repeats","status":"ok" if all(r["status"]=="ok" for r in repeated) else ("flaky" if all(r["status"] in ("ok","flaky") for r in repeated) else "fail"),"metrics_mean":means,"metrics_stddev":std,"correctness":{"status":"pass" if all(r['correctness']['status']=='pass' for r in repeated) else 'fail'},"repeats":len(repeated)})
     if args.baseline and not args.dry_run:
         from regress import compare_files
         if compare_files(outpath, Path(args.baseline), outdir): failures += 1
     if args.promote_baseline:
         green = [r for r in (json.loads(line) for line in outpath.read_text(encoding="utf-8").splitlines())
-                 if r.get("metrics_mean") and r.get("status") == "ok" and r.get("correctness", {}).get("status") in ("pass", "no-reference")]
+                 if r.get("metrics_mean") and r.get("status") == "ok" and r.get("correctness", {}).get("status") == "pass"]
         if not green:
             print("Baseline promotion refused: no green aggregate rows in this results file.", file=sys.stderr)
             return 2
