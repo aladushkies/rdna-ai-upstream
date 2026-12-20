@@ -23,6 +23,7 @@ PATCHES = ROOT / "patches"
 
 TESTS = [
     "diffusers-trio/test_diffusers_trio_guards.py",
+    "fa-512-rdna-head-cap/test_fa512_wmma_head.py",
     "fused-indexer-q/test_fused_indexer_q_hip_guards.py",
     "pytorch-first-line/test_ck_sdpa_gfx12_default.py",
     "pytorch-compile-sdpa-rdna/test_compile_sdpa_rdna.py",
@@ -31,6 +32,7 @@ TESTS = [
 ]
 REPROS = [
     "diffusers-trio/repro_diffusers_trio.py",
+    "fa-512-rdna-head-cap/repro_fa512_dead_code.py",
     "fused-indexer-q/repro_fused_indexer_q_ptx.py",
     "sparse-mla/repro_sparse_mla.py",
     "ssm-state-quant/repro_ssm_state_quant.py",
