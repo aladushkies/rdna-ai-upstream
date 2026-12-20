@@ -20,6 +20,13 @@ launcher code against stub torch/platform:
 5. Draft-5 correction (static): v41 query_quant.py:66 is PTX mul/fma,
    NOT e2m1x2, and `can_fuse_query_quant` already returns False
    off-CUDA, so that site is dispatch-gated.
+6. `rope_quant_insert` on a ROCm stub with a 288-wide uint8 cache
+   selects the NVFP4 kernel -- whose `_fp32x2_to_fp4x2` call is PTX
+   e2m1x2 -- with no guard (Astra P2, id576). The v1 README's
+   'only caller passes 584' argument cited the wrong function
+   (fused_save_compress_norm asserts 584; the 288 path runs through
+   insert_cache -> rope_quant_insert); the latent verdict itself
+   still holds via the kv_mxfp8/SM100 gate in attention.py.
 
 Exit 0 = defect reproduced at desk level. NOT a stand run.
 """
@@ -35,6 +42,8 @@ F_IQ = (CLONE / "vllm/models/deepseek_v4/common/ops/fused_indexer_q.py")
 F_V4C = (CLONE / "vllm/models/deepseek_v4/common/ops/"
          "fused_compress_quant_cache.py")
 F_V41K = (CLONE / "vllm/models/deepseek_v41/common/ops/indexer_k_store.py")
+F_V41C = (CLONE / "vllm/models/deepseek_v41/common/ops/"
+          "fused_compress_quant_cache.py")
 F_QQ = (CLONE / "vllm/models/deepseek_v41/common/ops/query_quant.py")
 
 
@@ -63,6 +72,9 @@ class T:
 
     def to(self, *a, **k):
         return self
+
+    def is_contiguous(self):
+        return True
 
 
 class TorchStub:
@@ -274,6 +286,39 @@ except (RuntimeError, NotImplementedError) as e:
 check("v41 k-store ROCm+fp4+block_size==1 -> kernel launched (PTX)",
       launched, f"calls={len(store_mock.calls)}")
 
+# --- 6. v41 rope_quant_insert: 288-wide NVFP4 kernel unguarded --------------
+src_v41c = F_V41C.read_text()
+check("no is_rocm guard in rope_quant_insert uint8 branch",
+      "shape[-1] == 288 and current_platform.is_rocm()" not in src_v41c)
+check("288 kernel calls _fp32x2_to_fp4x2 (PTX e2m1x2)",
+      "_fp32x2_to_fp4x2(lo, hi)" in src_v41c)
+k584 = KernelMock("K-584")
+k528 = KernelMock("K-528")
+k288 = KernelMock("K-288")
+kplain = KernelMock("K-PLAIN")
+ns6 = {
+    "torch": torch_stub,
+    "current_platform": PlatformStub(rocm=True, cuda=False),
+    "_rope_quant_insert_kernel": k584,
+    "_rope_quant_insert_mxfp8_kernel": k528,
+    "_rope_quant_insert_nvfp4_kernel": k288,
+    "_rope_plain_insert_kernel": kplain,
+    "_ON_GFX950": False,
+}
+rope = load_func(F_V41C, "rope_quant_insert", ns6)
+try:
+    rope(
+        T((2, 512), "bfloat16"), T((2,), "int64"),
+        T((100, 64), "float32"), T((2, 4, 288), "uint8"),
+        T((2,), "int64"), 1,
+    )
+    launched288 = len(k288.calls) == 1
+except RuntimeError as e:
+    launched288 = False
+    print("  rope_quant_insert raised (guarded?):", e)
+check("rope_quant_insert ROCm+288 -> NVFP4 kernel (PTX)",
+      launched288, f"nvfp4 calls={len(k288.calls)}")
+
 # --- 5. draft-5 correction (static): query_quant:66 --------------------------
 src_qq = F_QQ.read_text()
 check("query_quant.py has NO e2m1x2 (draft-5 citation was wrong)",
@@ -285,6 +330,7 @@ failed = checks.count(False)
 print()
 if failed == 0:
     print("DEFECT REPRODUCED (desk): generic MXFP4 indexer paths route "
-          "ROCm to PTX e2m1x2 with no guard; whether they are selected on "
-          "RDNA is a config/backend question (see README).")
+          "ROCm to PTX e2m1x2 with no guard, including the 288-wide NVFP4 "
+          "launcher; whether they are selected on RDNA is a "
+          "config/backend question (see README).")
 sys.exit(1 if failed else 0)

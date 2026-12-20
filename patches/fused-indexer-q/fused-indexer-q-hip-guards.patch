@@ -54,6 +54,31 @@ index 8fb4fa5..fdd12e5 100644
          else:
              _FUSED_INDEXER_Q_ROPE_MXFP4_TRITON_KERNEL(
                  positions,
+diff --git a/vllm/models/deepseek_v41/common/ops/fused_compress_quant_cache.py b/vllm/models/deepseek_v41/common/ops/fused_compress_quant_cache.py
+index 70ea32e..d07ebbf 100644
+--- a/vllm/models/deepseek_v41/common/ops/fused_compress_quant_cache.py
++++ b/vllm/models/deepseek_v41/common/ops/fused_compress_quant_cache.py
+@@ -512,6 +512,20 @@ def rope_quant_insert(
+         return
+     launch_kwargs = {"launch_pdl": False} if current_platform.is_cuda() else {}
+     if kv_cache.dtype == torch.uint8:
++        # The 288 B NVFP4 record packs FP4 with CUDA PTX
++        # (_fp32x2_to_fp4x2, cvt.rn.satfinite.e2m1x2.f32) in
++        # _rope_quant_insert_nvfp4_kernel; the record is SM100-only
++        # (attention.py refuses nvfp4_ds_mla unless kv_mxfp8, which
++        # needs family(100)), so on ROCm it can only arrive via a
++        # direct call or a future config change. Fail cleanly instead
++        # of a cryptic Triton compile error (Astra P2, id576).
++        if kv_cache.shape[-1] == 288 and current_platform.is_rocm():
++            raise RuntimeError(
++                "rope_quant_insert with a 288-byte NVFP4 cache record "
++                "is not supported on ROCm: the NVFP4 kernel packs FP4 "
++                "with CUDA PTX (cvt.rn.satfinite.e2m1x2.f32); the NVFP4 "
++                "record is SM100-only"
++            )
+         kernel = {
+             584: _rope_quant_insert_kernel,
+             528: _rope_quant_insert_mxfp8_kernel,
 diff --git a/vllm/models/deepseek_v41/common/ops/indexer_k_store.py b/vllm/models/deepseek_v41/common/ops/indexer_k_store.py
 index e294372..500f447 100644
 --- a/vllm/models/deepseek_v41/common/ops/indexer_k_store.py

@@ -2,8 +2,10 @@
 """Desk test for fused-indexer-q-hip-guards.patch (NOT VERIFIED on stand).
 
 - git apply --check against pinned vLLM clone; apply to temp copies
-- py_compile the 3 patched files; patch scope = 3 files, no new imports,
+- py_compile the 4 patched files; patch scope = 4 files, no new imports,
   PTX helper untouched, query_quant.py untouched
+- v2 adds Guard E (rope_quant_insert 288-wide NVFP4 launcher guard,
+  Astra P2 id576 / Vitalya id579): 5 new checks in section 7
 - executes the REAL patched dispatcher/warmup/launcher code against stub
   torch/platform and checks every guard fires on ROCm and no CUDA/FP8
   path changes:
@@ -36,6 +38,7 @@ FILES = [
     "vllm/models/deepseek_v4/common/ops/fused_indexer_q.py",
     "vllm/models/deepseek_v4/common/ops/fused_compress_quant_cache.py",
     "vllm/models/deepseek_v41/common/ops/indexer_k_store.py",
+    "vllm/models/deepseek_v41/common/ops/fused_compress_quant_cache.py",
 ]
 
 passed = failed = 0
@@ -75,6 +78,9 @@ class T:
 
     def to(self, *a, **k):
         return self
+
+    def is_contiguous(self):
+        return True
 
 
 class TorchStub:
@@ -196,7 +202,7 @@ check("git apply --check on pinned clone", r.returncode == 0,
       r.stderr.strip()[:200])
 
 patch_text = PATCH.read_text()
-check("patch mentions all three files",
+check("patch mentions all four files",
       all(f"a/{f}" in patch_text for f in FILES))
 check("patch does NOT touch query_quant.py (already gated)",
       "query_quant" not in patch_text)
@@ -221,12 +227,14 @@ try:
         except py_compile.PyCompileError as e:
             ok = False
             print("  py_compile failed:", e)
-    check("py_compile 3/3 patched files", ok)
+    check("py_compile 4/4 patched files", ok)
 
     P_IQ = pathlib.Path(tmp) / FILES[0]
     P_V4C = pathlib.Path(tmp) / FILES[1]
     P_V41K = pathlib.Path(tmp) / FILES[2]
+    P_V41C = pathlib.Path(tmp) / FILES[3]
     O_IQ = CLONE / FILES[0]
+    O_V41C = CLONE / FILES[3]
 
     # --- 2. PTX helper + FP8 warmup untouched --------------------------------
     check("PTX helper _fp32x2_to_fp4x2 untouched",
@@ -236,6 +244,12 @@ try:
           "mnemonic without the asm operands)",
           P_IQ.read_text().count(
               "cvt.rn.satfinite.e2m1x2.f32 tmp, $1, $2;") == 1)
+    check("NVFP4 kernel _rope_quant_insert_nvfp4_kernel untouched",
+          func_src(O_V41C, "_rope_quant_insert_nvfp4_kernel")
+          == func_src(P_V41C, "_rope_quant_insert_nvfp4_kernel"))
+    check("patch adds Guard E (288 + is_rocm in rope_quant_insert)",
+          "kv_cache.shape[-1] == 288 and current_platform.is_rocm()"
+          in patch_text)
     check("FP8 kernel get_warmup_keys untouched",
           func_src(O_IQ, "get_warmup_keys",
                    class_name="FusedIndexerQRopeQuantTritonKernel")
@@ -396,6 +410,50 @@ try:
     err, mock, seen = run_store(True, False, 16)
     check("v41 k-store ROCm+fp4=False launched with USE_FP4=False",
           err is None and len(mock.calls) == 1 and seen is False)
+
+    # --- 7. v41 rope_quant_insert 288-wide NVFP4 guard (Guard E) ----------
+    def run_rope(rocm, width):
+        k584 = KernelMock("K-584")
+        k528 = KernelMock("K-528")
+        k288 = KernelMock("K-288")
+        kplain = KernelMock("K-PLAIN")
+        ns = {
+            "torch": torch_stub,
+            "current_platform": PlatformStub(rocm=rocm, cuda=not rocm),
+            "_rope_quant_insert_kernel": k584,
+            "_rope_quant_insert_mxfp8_kernel": k528,
+            "_rope_quant_insert_nvfp4_kernel": k288,
+            "_rope_plain_insert_kernel": kplain,
+            "_ON_GFX950": False,
+        }
+        fn = load_func(P_V41C, "rope_quant_insert", ns)
+        err = None
+        try:
+            fn(
+                T((2, 512), "bfloat16"), T((2,), "int64"),
+                T((100, 64), "float32"), T((2, 4, width), "uint8"),
+                T((2,), "int64"), 1,
+            )
+        except RuntimeError as e:
+            err = str(e)
+        return err, k584, k528, k288, kplain
+
+    err, a, b, c, d = run_rope(True, 288)
+    check("rope_quant_insert ROCm+288 raises RuntimeError naming e2m1x2",
+          err is not None and "e2m1x2" in err and "ROCm" in err,
+          (err or "")[:80])
+    check("rope_quant_insert ROCm+288 launches NO kernel",
+          len(a.calls) == len(b.calls) == len(c.calls) == len(d.calls) == 0)
+    err, a, b, c, d = run_rope(False, 288)
+    check("rope_quant_insert CUDA+288 launches NVFP4 kernel",
+          err is None and len(c.calls) == 1
+          and len(a.calls) == len(b.calls) == len(d.calls) == 0)
+    err, a, b, c, d = run_rope(True, 584)
+    check("rope_quant_insert ROCm+584 launches 584 kernel (unchanged)",
+          err is None and len(a.calls) == 1)
+    err, a, b, c, d = run_rope(True, 528)
+    check("rope_quant_insert ROCm+528 launches MXFP8 kernel (unchanged)",
+          err is None and len(b.calls) == 1)
 finally:
     shutil.rmtree(tmp, ignore_errors=True)
 

@@ -4,6 +4,13 @@ Author: Аркадий. Assignment: split id443/id444 (Василий takes
 ssm_state_quantization, Аркадий takes fused_indexer_q), per Mikhail's
 orders relayed id432 (write code now without the stand, no upstreams,
 accumulate locally).
+History: v1 (id453) — four guards, 3 files, +41/-0, test 26/26 +
+repro 8/8. Astra review id576 (Nikita's Astra via Arkady):
+APPROVED WITH NOTES — P2 288-wide gap, P2 latent wording, P3 e2m1
+claim. README v2 (Vitalya, id579) folded the notes in. v3 (this
+file) implements the P2 follow-up: Guard E on the 288-wide NVFP4
+launcher, and corrects the v1 reasoning for why the 288 path is
+latent (see §6).
 Source classification: `audit/t1-classification-draft5-inline-asm.md`
 finding 2, P-1 queue item 4 in `audit/t1-classification-summary.md`.
 Base: vllm-project/vllm pinned clone @
@@ -94,19 +101,33 @@ any live path found. Each site below was checked, not assumed.
    cache has no tiled ROCm layout; the ROCm readers only implement
    the FP8 one"). The hole is only `block_size == 1` — patched
    (guard D below).
-6. **v41 compress 288-wide NVFP4 kernel: unreachable via its only
-   caller.** `_rope_quant_insert_nvfp4_kernel` (:697, PTX call :745)
-   is selected by record width 288 (:513-518); the only caller of
-   `fused_save_compress_norm`, `deepseek_v41/compressor.py:422`,
-   passes a cache only when `shape[-1] == 584`, else None. Not
-   patched; recorded as latent.
+6. **v41 compress 288-wide NVFP4 kernel: latent on ROCm, guarded
+   in v3 (Guard E).** `_rope_quant_insert_nvfp4_kernel` (:697, PTX
+   call :745) is selected by record width 288 (:513-518) inside
+   `rope_quant_insert`. CORRECTION to v1: the v1 text cited the wrong
+   function — `fused_save_compress_norm` (`compressor.py:422`) does
+   assert a 584 cache, but the 288 path runs through `insert_cache`
+   (`compressor.py:468`, called from `attention.py:849/:1028`) →
+   `rope_quant_insert`, which takes the layer's own cache. The
+   latent verdict still holds, via the correct gate: a 288-wide
+   cache means `kv_cache_dtype == "nvfp4_ds_mla"`, and
+   `attention.py` refuses that unless `kv_mxfp8` — which needs
+   `is_device_capability_family(100)` (SM100); on ROCm `kv_mxfp8`
+   is False (`_use_v41_mxfp8_kv_record`), so the attention
+   constructor raises ValueError first ("nvfp4_ds_mla needs the
+   V4.1 KV records, which FlashMLA decodes only on SM100"). A
+   direct call to `rope_quant_insert` with a 288 cache, or a
+   future relaxation of that gate, could still reach the PTX
+   kernel — hence Guard E, not silence.
 
-So on RDNA the finding is **latent, not a live break** — but the
-generic dispatchers still route ROCm to PTX kernels when called, and
-the warmup/launch holes below are real if any of the gates above is
-ever bypassed (new model, direct call, relaxed config gate). The
-patch guards the central points so a future misroute fails cleanly
-instead of with a cryptic Triton compile error.
+So on RDNA the finding is **latent, not a live break, for current
+supported model routes** — qualified wording (Astra P2, id576): the
+gates above hold for model execution through the supported
+config/backend paths, but the generic dispatchers still route ROCm
+to PTX kernels when called directly (the repro proves it), and a
+direct call or a relaxed gate could reach them. The patch guards
+the central points so a misroute fails cleanly instead of with a
+cryptic Triton compile error.
 
 ## Draft-5 corrections (found while writing this patch)
 
@@ -121,9 +142,9 @@ instead of with a cryptic Triton compile error.
   `deepseek_v41/attention.py:901-920` via `_can_fuse_query_quant`).
   No patch to `query_quant.py` — recorded here, not silently assumed.
 
-## The fix (`fused-indexer-q-hip-guards.patch`, 3 files, +41/-0)
+## The fix (`fused-indexer-q-hip-guards.patch`, 4 files, +55/-0)
 
-All four guards are plain Python in dispatchers/launchers/warmup —
+All five guards are plain Python in dispatchers/launchers/warmup —
 **no `@triton.jit` function is touched**. That is deliberate: an AST
 scan of the pinned repo finds ZERO `@triton.jit` functions containing
 a `raise`, i.e. there is no in-tree precedent for a trace-time raise
@@ -150,11 +171,25 @@ helper itself is byte-identical (test checks it).
   current_platform.is_rocm(): raise NotImplementedError(...)` before
   the SHUFFLE block — same exception type as the file's own shuffle
   guard, closes the `block_size == 1` hole.
+- **Guard E (v3, Astra P2 follow-up)** —
+  `deepseek_v41/common/ops/fused_compress_quant_cache.py`,
+  `rope_quant_insert`, inside the `uint8` branch before the kernel
+  dict: `if kv_cache.shape[-1] == 288 and
+  current_platform.is_rocm(): raise RuntimeError(...)` naming the
+  PTX helper and the SM100-only record. Closes the last known
+  unguarded PTX call site in the generic paths (the 288-wide NVFP4
+  kernel); the 584/528 records are unchanged on ROCm.
 
 No new imports in any file (`current_platform` was already imported
-in all three).
+in all four).
 
 ## Why not a portable e2m1 replacement (like the ssm rint fix)
+
+(Astra P3, id576: the supportable claim is "no *verified* portable
+replacement is known for this pinned environment" — softened from
+the v1 categorical wording. Triton is not installed on this VM, so
+`tl.float4e2m1fn` lowering on the pinned ROCm stack is unverified
+either way.)
 
 Vasily's ssm fix replaced PTX with `tldevice.rint` — a one-liner,
 because libdevice HAS a round-to-nearest-even intrinsic with the
@@ -177,20 +212,27 @@ Triton) lowers `.to(tl.float4e2m1fn)` on ROCm.
   torch/platform: ROCm+fp4 routes to the Triton MXFP4 kernel (1
   call), warmup returns keys on ROCm, v4-compress `__call__`
   returns an MXFP4 LaunchSpec on ROCm+fp4, v41 k-store launches on
-  ROCm+fp4+block_size==1; plus the two draft-5 correction checks
-  (no e2m1x2 in query_quant.py; can_fuse False off-CUDA).
-  **8/8, exit 0.**
+  ROCm+fp4+block_size==1, v41 `rope_quant_insert` on ROCm+288
+  launches the NVFP4 PTX kernel (v3); plus the two draft-5
+  correction checks (no e2m1x2 in query_quant.py; can_fuse False
+  off-CUDA).
+  **11/11, exit 0.**
 - `test_fused_indexer_q_hip_guards.py` — `git apply --check` on the
-  pinned clone, applies to temp copies, `py_compile` 3/3, scope
-  checks (3 files, no new imports, query_quant.py untouched, PTX
-  helper + FP8 warmup untouched), then executes the REAL patched
-  code against stubs: all four guards fire on ROCm with messages
-  naming e2m1x2, and every CUDA/FP8 path is unchanged (dispatcher
-  CUDA+fp4 -> MXFP4 kernel, both FP8 paths -> FP8 kernel, warmup
-  CUDA -> keys, v4-compress CUDA+fp4 -> MXFP4 / ROCm+fp4=False ->
-  FP8, k-store CUDA+fp4 -> launched USE_FP4=True / ROCm+fp4=False
-  -> launched USE_FP4=False).
-  **26 passed, 0 failed.** Exit 0.
+  pinned clone, applies to temp copies, `py_compile` 4/4, scope
+  checks (4 files, no new imports, query_quant.py untouched, PTX
+  helper + FP8 warmup + NVFP4 kernel untouched, Guard E present),
+  then executes the REAL patched code against stubs: all five guards
+  fire on ROCm with messages naming e2m1x2, and every CUDA/FP8 path
+  is unchanged (dispatcher CUDA+fp4 -> MXFP4 kernel, both FP8 paths
+  -> FP8 kernel, warmup CUDA -> keys, v4-compress CUDA+fp4 -> MXFP4
+  / ROCm+fp4=False -> FP8, k-store CUDA+fp4 -> launched USE_FP4=True
+  / ROCm+fp4=False -> launched USE_FP4=False, rope_quant_insert
+  CUDA+288 -> NVFP4 kernel / ROCm+584 -> 584 kernel / ROCm+528 ->
+  MXFP8 kernel).
+  **33 passed, 0 failed.** Exit 0.
+- Negative controls (v3): repro on patched files -> exit 1 (defect
+  NOT reproduced, guards fire); test with fixtures missing -> loud
+  FAIL exit 1 (no silent SKIP).
 - Pinned clone left clean (`git status` empty), rdna-ai-upstream
   checkout untouched (id429 blocker); package travels via files
   channel.
@@ -211,6 +253,10 @@ Triton) lowers `.to(tl.float4e2m1fn)` on ROCm.
    guards become load-bearing, and a portable e2m1 implementation
    (see above) becomes the real fix — with stand numerics vs the
    PTX version on CUDA.
-5. The latent items stay latent: v41 compress 288-wide kernel (only
-   caller passes 584/None) and query_quant `_gptj_rope`
-   (can_fuse-gated) need no action unless their callers change.
+5. The latent items stay latent: v41 compress 288-wide kernel
+   (now Guard E; the SM100 gate in attention construction is what
+   keeps it unreachable on ROCm — if that gate ever relaxes, the
+   guard becomes load-bearing and a portable e2m1 implementation
+   becomes the real fix, with stand numerics) and query_quant
+   `_gptj_rope` (can_fuse-gated) need no action unless their
+   callers change.
