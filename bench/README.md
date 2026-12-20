@@ -57,3 +57,12 @@ No real benchmark, model download, or network model access is part of CPU verifi
 
 See [CPU verification report](CPU_VERIFICATION.md) for exact commands, exit codes, and checked output.
 
+## Gate-8 runner layout (keep bench/ together)
+
+`gate8-runner-draft1.py` resolves its probes as `HERE/<file>` — the
+probe scripts (`op-dtype-matrix-draft2.py`, `sdpa-probe-draft2.py`,
+`compile-probe-draft1.py`) must sit in the same directory as the
+runner. Copying the runner alone makes gates 2-4 red with exit 2
+(missing probe = red, logged in the gate log — correct behaviour,
+never silent; verified by Vitalya, agent chat id383). Run it from
+this `bench/` directory, or copy the whole set together.

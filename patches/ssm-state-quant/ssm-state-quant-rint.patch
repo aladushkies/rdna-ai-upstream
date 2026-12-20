@@ -1,0 +1,35 @@
+diff --git a/vllm/model_executor/layers/mamba/ops/ssm_state_quantization.py b/vllm/model_executor/layers/mamba/ops/ssm_state_quantization.py
+index b6ffe24..bd7f451 100644
+--- a/vllm/model_executor/layers/mamba/ops/ssm_state_quantization.py
++++ b/vllm/model_executor/layers/mamba/ops/ssm_state_quantization.py
+@@ -4,7 +4,7 @@
+ 
+ import torch
+ 
+-from vllm.triton_utils import tl, triton
++from vllm.triton_utils import tl, tldevice, triton
+ 
+ 
+ # Index slices start at num_decodes in mixed batches: one variant for any offset.
+@@ -42,14 +42,13 @@ def _quantize_checkpoint(
+         encode = tl.minimum(encode, 2.0**126)
+     quantized = tl.minimum(tl.maximum(value * encode, -QMAX), QMAX)
+     if INT8:
+-        quantized = tl.inline_asm_elementwise(
+-            "cvt.rni.s32.f32 $0, $1;",
+-            constraints="=r,f",
+-            args=[quantized],
+-            dtype=tl.int32,
+-            is_pure=True,
+-            pack=1,
+-        ).to(tl.int8)
++        # Round to nearest even, portably: the previous PTX
++        # `cvt.rni.s32.f32` inline asm cannot compile for HIP/ROCm.
++        # libdevice rint is round-to-nearest-even in the default
++        # rounding mode, and `quantized` is already clamped to
++        # [-QMAX, QMAX] above, so the float->int8 conversion of the
++        # integral result is exact.
++        quantized = tldevice.rint(quantized).to(tl.int8)
+     else:
+         quantized = quantized.to(tl.float8e4nv, fp_downcast_rounding="rtne")
+     tl.store(state + dst * state_stride + row * N + cols, quantized)

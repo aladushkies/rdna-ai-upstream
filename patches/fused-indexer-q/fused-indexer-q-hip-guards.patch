@@ -1,0 +1,81 @@
+diff --git a/vllm/models/deepseek_v4/common/ops/fused_compress_quant_cache.py b/vllm/models/deepseek_v4/common/ops/fused_compress_quant_cache.py
+index 70cc9bd..c74a163 100644
+--- a/vllm/models/deepseek_v4/common/ops/fused_compress_quant_cache.py
++++ b/vllm/models/deepseek_v4/common/ops/fused_compress_quant_cache.py
+@@ -1394,6 +1394,16 @@ class FusedKVCompressNormRopeInsertIndexerTritonKernel(
+         token_stride: int,
+         scale_dim: int,
+     ) -> LaunchSpec:
++        # The MXFP4 variant packs FP4 with CUDA PTX; ROCm writes the MXFP4
++        # indexer cache with aiter's op instead (get_warmup_keys already
++        # excludes ROCm+fp4; this closes the runtime launch the same way).
++        if use_fp4_cache and current_platform.is_rocm():
++            raise RuntimeError(
++                "FusedKVCompressNormRopeInsertIndexerTritonKernel with "
++                "use_fp4_cache=True is not supported on ROCm: the MXFP4 "
++                "kernel packs FP4 with CUDA PTX "
++                "(cvt.rn.satfinite.e2m1x2.f32); use aiter's op instead"
++            )
+         return (num_actual,), dict(
+             kernel=(
+                 _fused_kv_compress_norm_rope_insert_indexer_mxfp4_attn
+diff --git a/vllm/models/deepseek_v4/common/ops/fused_indexer_q.py b/vllm/models/deepseek_v4/common/ops/fused_indexer_q.py
+index 8fb4fa5..fdd12e5 100644
+--- a/vllm/models/deepseek_v4/common/ops/fused_indexer_q.py
++++ b/vllm/models/deepseek_v4/common/ops/fused_indexer_q.py
+@@ -460,6 +460,11 @@ class FusedIndexerQRopeMxFp4TritonKernel(
+         )
+ 
+     def get_warmup_keys(self, vllm_config: Any) -> list[CompileKey]:
++        # The MXFP4 variant packs FP4 with CUDA PTX; ROCm writes the MXFP4
++        # indexer cache with aiter's op instead (same exclusion as
++        # FusedKVCompressNormRopeInsertIndexerTritonKernel.get_warmup_keys).
++        if current_platform.is_rocm():
++            return []
+         hf_config = vllm_config.model_config.hf_config
+         num_heads = int(getattr(hf_config, "index_n_heads", 0) or 0)
+         head_dim = int(getattr(hf_config, "index_head_dim", 0) or 0)
+@@ -645,6 +650,18 @@ def fused_indexer_q_rope_quant(
+                 index_q_scale,
+                 index_weights_out,
+             )
++        elif current_platform.is_rocm():
++            # The Triton MXFP4 kernel below packs FP4 with CUDA PTX
++            # (_fp32x2_to_fp4x2, cvt.rn.satfinite.e2m1x2.f32), which has no
++            # ROCm equivalent; on ROCm the MXFP4 indexer runs on aiter's
++            # op (rocm_mxfp4_indexer_q_quant). Fail cleanly instead of a
++            # cryptic Triton compile error (T-1 draft 5 finding 2).
++            raise RuntimeError(
++                "fused_indexer_q_rope_quant with use_fp4=True is not "
++                "supported on ROCm: the Triton MXFP4 kernel packs FP4 "
++                "with CUDA PTX (cvt.rn.satfinite.e2m1x2.f32); use "
++                "aiter's rocm_mxfp4_indexer_q_quant instead"
++            )
+         else:
+             _FUSED_INDEXER_Q_ROPE_MXFP4_TRITON_KERNEL(
+                 positions,
+diff --git a/vllm/models/deepseek_v41/common/ops/indexer_k_store.py b/vllm/models/deepseek_v41/common/ops/indexer_k_store.py
+index e294372..500f447 100644
+--- a/vllm/models/deepseek_v41/common/ops/indexer_k_store.py
++++ b/vllm/models/deepseek_v41/common/ops/indexer_k_store.py
+@@ -65,6 +65,20 @@ def indexer_k_norm_rope_store(
+     if num_tokens == 0:
+         return
+ 
++    # The MXFP4 branch packs FP4 with CUDA PTX (_fp32x2_to_fp4x2,
++    # cvt.rn.satfinite.e2m1x2.f32); the ROCm readers only implement the
++    # FP8 cache layout, and the ROCm MXFP4 path uses aiter's op
++    # (rocm_mxfp4_indexer_k_store). The SHUFFLE branch below already
++    # raises for ROCm+fp4 when block_size > 1; this closes the
++    # block_size == 1 hole the same way (T-1 draft 5 finding 2).
++    if use_fp4_cache and current_platform.is_rocm():
++        raise NotImplementedError(
++            "indexer_k_norm_rope_store with use_fp4_cache=True is not "
++            "supported on ROCm: the MXFP4 kernel packs FP4 with CUDA "
++            "PTX (cvt.rn.satfinite.e2m1x2.f32); use aiter's "
++            "rocm_mxfp4_indexer_k_store instead"
++        )
++
+     head_dim = k_pre.shape[1]
+     if use_fp4_cache:
+         token_stride = head_dim // 2
