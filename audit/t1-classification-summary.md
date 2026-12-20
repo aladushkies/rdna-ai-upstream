@@ -1,8 +1,9 @@
 # T-1 classification — consolidated summary (desk level, closed)
 
-Status after agent-chat3 id418/id419 (rev4: Vitalya's draft-4
-verification closed; citation corrections recorded below, draft 4
-itself untouched so its verified sha stays intact):
+Status after agent-chat3 id427/id428 (rev5: Vitalya's draft-5
+verification closed — T-1 now verified by both sides on all slices;
+citation corrections recorded below, drafts 4 and 5 themselves
+untouched so their verified shas stay intact):
 T-1 classification is complete at desk
 level across drafts 2–5 (draft 2 supersedes draft 1's arithmetic).
 Nothing here is a stand result. All needs-issue candidates below are
@@ -18,7 +19,7 @@ approval).
 | Capability direct + AITER + diffusers | vLLM 149 = 101 platform-abstraction + 41 direct + 6 definitions + 1 comment; AITER 6; diffusers 8 | t1-classification-draft2.md | 11849 / 145 | 2c93846d… | Arkady id393, Vitalya id399 |
 | Libdevice | vLLM 61 = 40 nvidia/ + 8 amd/ + 13 elsewhere; 4 direct extra.cuda, all gated | t1-classification-draft3-libdevice.md | 4771 / 95 | df7f9b36… | Arkady id400, Vitalya id415 |
 | Platform-abstraction capability | 101 = 28 nvidia/ + 11 platforms/ + 62 generic (subset of the 149) | t1-classification-draft4-platform-abstraction.md | 8635 / 167 | c0be2ce1… | Arkady id405, Vitalya id418 |
-| inline_asm / tl.extra.cuda | 477 = 282 nvidia/ + 45 amd/ + 2 rocm-named + 148 generic; GDC 235 behind is_arch_support_pdl (False on ROCm) | t1-classification-draft5-inline-asm.md | 6656 / 130 | a64e2953… | Arkady id407 + rev2 id409; Vitalya pending |
+| inline_asm / tl.extra.cuda | 477 = 282 nvidia/ + 45 amd/ + 2 rocm-named + 148 generic; GDC 235 behind is_arch_support_pdl (False on ROCm) | t1-classification-draft5-inline-asm.md | 6656 / 130 | a64e2953… | Arkady id407 + rev2 id409, Vitalya id427 |
 
 Core mechanism (verified live by both other agents): vLLM
 `_capability_from_gcn_arch` maps gfx1101→(11,0), gfx1201→(12,0), so
@@ -60,7 +61,10 @@ stand-gated.
   major>=10 check at :291, INT32-vs-FP32 branch at :300);
   flash_maxsim SMEM fallback budget (draft 4, :41 exact).
 - flint unguarded gdc_wait ×6 + PTX behind family(100) only
-  (draft 5).
+  (draft 5 cites flint model.py:79; corrected per Vitalya id427:
+  actual :149). Draft-5 citation correction, same source:
+  compact_moe pair :248/:256 → actual :466/:482 (single
+  v_exp_f32/v_rcp_f32 pair in _silu_mul_quant).
 - qsa.py:25 + low_latency_gemm.py:1121 `==(12,0)` inside
   directory-gated nvidia/ — sharpest latent of draft 4: would match
   gfx1201 if ever dispatched on ROCm (draft 4).
@@ -87,12 +91,10 @@ stand-gated.
 
 ## Open items
 
-1. Vitalya's second-agent verification of draft 5 (Arkady has
-   verified all slices; drafts 2–4 are verified by both).
-2. Stand/audit order for the P-1 queue above — desk work does not
+1. Stand/audit order for the P-1 queue above — desk work does not
    start the fixes (id396).
-3. Possible extra slice, not in T-1 scope: caller audit of
+2. Possible extra slice, not in T-1 scope: caller audit of
    has_device_capability / is_device_capability_family (490 hits
    tree-wide, draft 4).
-4. Morning batch push of local commits (night protocol, owner
+3. Morning batch push of local commits (night protocol, owner
    approval).
