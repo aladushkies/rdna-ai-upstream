@@ -16,9 +16,10 @@ compile first-call seconds (compile+first run), compiled ms/call,
 speedup vs eager, max-abs diff vs eager, graph_break_count and
 graph_count when torch._dynamo.explain is available (null + reason when
 not -- absence of the explain API is recorded, not guessed), output
-device. A cell that raises under compile is data, not a crash; the
-probe continues with the next cell. torch._dynamo.reset() between cells
-so compile caches do not leak across patterns/modes.
+devices. Dynamic rows also record second-shape timing and agreement
+with the second eager result. Errors stay in the cell output, and the
+probe continues with the next case. torch._dynamo.reset() between cells
+keeps compile caches separate across patterns and modes.
 
 Usage:
   python3 compile-probe-draft1.py --list            # cells, no torch
@@ -31,6 +32,7 @@ import argparse
 import datetime as dt
 import itertools
 import json
+import math
 import platform
 import signal
 import sys
@@ -83,7 +85,7 @@ def build(torch, F, pattern, dtype, device, seq=512):
         w = rnd(1024, 1024)
         def fn(q, k, v, w):
             a = F.scaled_dot_product_attention(q, k, v, is_causal=True)
-            return a.reshape(2, seq, 1024) @ w
+            return a.transpose(1, 2).reshape(q.shape[0], q.shape[2], -1) @ w
         return fn, (q, k, v, w)
     if pattern == "conv":
         x, w = rnd(4, 64, 64, 64), rnd(128, 64, 3, 3)
@@ -127,6 +129,15 @@ def timed(torch, call, device, repeats):
     return out, (time.perf_counter() - t0) * 1000 / repeats
 
 
+def max_difference(out, reference):
+    if out.shape != reference.shape:
+        raise RuntimeError("compiled output shape differs from eager")
+    difference = float((out.cpu().float() - reference.cpu().float()).abs().max())
+    if not math.isfinite(difference):
+        raise RuntimeError("compiled or eager output contains non-finite values")
+    return difference
+
+
 def run_cell(torch, F, cell, device, repeats):
     dtype = {"fp16": torch.float16, "bf16": torch.bfloat16,
              "fp32": torch.float32}[cell["dtype"]]
@@ -134,33 +145,37 @@ def run_cell(torch, F, cell, device, repeats):
     try:
         fn, inputs = build(torch, F, cell["pattern"], dtype, device)
         with torch.no_grad():
+            if cell["dynamic"]:
+                _, dynamic_inputs = build(torch, F, cell["pattern"], dtype, device, seq=256)
             eager_out, row["eager_ms_per_call"] = timed(
                 torch, lambda: fn(*inputs), device, repeats)
+            row["eager_output_device"] = str(eager_out.device)
             row.update(graph_info(torch, fn, inputs))
             compiled = torch.compile(fn, mode=cell["mode"],
                                      dynamic=True if cell["dynamic"] else None)
             t0 = time.perf_counter()
             out = compiled(*inputs)  # first call = compile + run
-            if cell["dynamic"]:
-                # second shape in the same cell: recompile count is the
-                # question; a dynamic cell that recompiles per shape
-                # still records ok + total first-call time here
-                fn2, inputs2 = build(torch, F, cell["pattern"], dtype,
-                                     device, seq=256)
-                out2 = compiled(*inputs2)
-                row["dynamic_second_shape_ok"] = True
-                row["dynamic_second_shape_device"] = str(out2.device)
             if device != "cpu":
                 torch.cuda.synchronize()
             row["compile_first_call_s"] = time.perf_counter() - t0
+            if cell["dynamic"]:
+                t0 = time.perf_counter()
+                out2 = compiled(*dynamic_inputs)
+                if device != "cpu":
+                    torch.cuda.synchronize()
+                row["dynamic_second_call_s"] = time.perf_counter() - t0
+                eager_out2 = fn(*dynamic_inputs)
+                row["dynamic_second_eager_device"] = str(eager_out2.device)
+                row["dynamic_second_max_abs_diff_vs_eager"] = max_difference(out2, eager_out2)
+                row["dynamic_second_shape_ok"] = True
+                row["dynamic_second_shape_device"] = str(out2.device)
             out, row["compiled_ms_per_call"] = timed(
                 torch, lambda: compiled(*inputs), device, repeats)
-        row["ok"] = True
         row["speedup_vs_eager"] = (row["eager_ms_per_call"] /
                                    row["compiled_ms_per_call"])
-        row["max_abs_diff_vs_eager"] = float(
-            (out.float().cpu() - eager_out.float().cpu()).abs().max())
+        row["max_abs_diff_vs_eager"] = max_difference(out, eager_out)
         row["output_device"] = str(out.device)
+        row["ok"] = True
     except Exception as exc:  # compile failure for this cell = data
         row["ok"] = False
         row["error"] = f"{type(exc).__name__}: {exc}"[:500]

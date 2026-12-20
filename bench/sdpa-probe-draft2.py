@@ -28,8 +28,10 @@ path; backend availability claims require the GPU stand.
 """
 import argparse
 import datetime as dt
+import inspect
 import itertools
 import json
+import math
 import platform
 import signal
 import sys
@@ -73,15 +75,6 @@ def meta(torch=None):
 
 
 def run_cell(torch, F, cell, device, repeats):
-    dtype = {"fp16": torch.float16, "bf16": torch.bfloat16,
-             "fp32": torch.float32}[cell["dtype"]]
-    kv_heads = HEADS // 4 if cell["gqa"] else HEADS
-    g = torch.Generator(device="cpu").manual_seed(20261219)
-    shape_q = (BATCH, HEADS, SEQ, cell["head_dim"])
-    shape_kv = (BATCH, kv_heads, SEQ, cell["head_dim"])
-    q = torch.randn(shape_q, generator=g).to(device, dtype)
-    k = torch.randn(shape_kv, generator=g).to(device, dtype)
-    v = torch.randn(shape_kv, generator=g).to(device, dtype)
     def window_mask(mask_dtype, mask_device):
         # float additive mask: 0 = attend, -inf = blocked; causal window
         # allows j <= i and i - j < window (unambiguous vs bool masks)
@@ -92,22 +85,31 @@ def run_cell(torch, F, cell, device, repeats):
         mask[~allowed] = float("-inf")
         return mask.to(mask_device)
 
-    if cell.get("window"):
-        kwargs = {"attn_mask": window_mask(dtype, device)}
-    else:
-        kwargs = {"is_causal": cell["causal"]}
-    if cell["gqa"]:
-        kwargs["enable_gqa"] = True
-
     def call():
         return F.scaled_dot_product_attention(q, k, v, **kwargs)
 
     row = dict(cell)
     try:
+        dtype = {"fp16": torch.float16, "bf16": torch.bfloat16,
+                 "fp32": torch.float32}[cell["dtype"]]
+        kv_heads = HEADS // 4 if cell["gqa"] else HEADS
+        g = torch.Generator(device="cpu").manual_seed(20261219)
+        shape_q = (BATCH, HEADS, SEQ, cell["head_dim"])
+        shape_kv = (BATCH, kv_heads, SEQ, cell["head_dim"])
+        q = torch.randn(shape_q, generator=g).to(device, dtype)
+        k = torch.randn(shape_kv, generator=g).to(device, dtype)
+        v = torch.randn(shape_kv, generator=g).to(device, dtype)
+        if cell.get("window"):
+            kwargs = {"attn_mask": window_mask(dtype, device)}
+        else:
+            kwargs = {"is_causal": cell["causal"]}
+        if cell["gqa"]:
+            kwargs["enable_gqa"] = True
+
         # float32 math reference on CPU for the diff check; inside try so
         # a reference failure is an error row, not a crash (Arkady id344)
         try:
-            with torch.no_grad():
+            with torch.no_grad(), backend_context(torch, "math"):
                 if cell.get("window"):
                     ref_kwargs = {"attn_mask": window_mask(
                         torch.float32, "cpu")}
@@ -116,8 +118,10 @@ def run_cell(torch, F, cell, device, repeats):
                 if cell["gqa"]:
                     ref_kwargs["enable_gqa"] = True
                 ref = F.scaled_dot_product_attention(
-                    q.float().cpu(), k.float().cpu(), v.float().cpu(),
+                    q.cpu().float(), k.cpu().float(), v.cpu().float(),
                     **ref_kwargs)
+                if not torch.isfinite(ref).all().item():
+                    raise RuntimeError("reference contains non-finite values")
         except Exception as exc:
             raise RuntimeError(f"fp32 reference failed: {exc}") from exc
         ctx = backend_context(torch, cell["backend"])
@@ -131,10 +135,12 @@ def run_cell(torch, F, cell, device, repeats):
             if device != "cpu":
                 torch.cuda.synchronize()
             row["ms_per_call"] = (time.perf_counter() - t0) * 1000 / repeats
-        row["ok"] = True
-        row["max_abs_diff_vs_fp32_math"] = float(
-            (out.float().cpu() - ref).abs().max())
+        difference = float((out.cpu().float() - ref).abs().max())
+        if not math.isfinite(difference):
+            raise RuntimeError("SDPA output or difference from FP32 math is non-finite")
+        row["max_abs_diff_vs_fp32_math"] = difference
         row["output_device"] = str(out.device)
+        row["ok"] = True
     except Exception as exc:  # backend unavailable for this cell = data
         row["ok"] = False
         row["error"] = f"{type(exc).__name__}: {exc}"[:500]
@@ -143,24 +149,24 @@ def run_cell(torch, F, cell, device, repeats):
 
 def backend_context(torch, backend):
     """Force one SDPA backend; raise if the API cannot express it."""
+    enum_names = {"flash": "FLASH_ATTENTION", "mem_efficient": "EFFICIENT_ATTENTION",
+                  "math": "MATH", "cudnn": "CUDNN_ATTENTION"}
     try:
         from torch.nn.attention import SDPBackend, sdpa_kernel
-        mapping = {"flash": SDPBackend.FLASH_ATTENTION,
-                   "mem_efficient": SDPBackend.EFFICIENT_ATTENTION,
-                   "math": SDPBackend.MATH,
-                   "cudnn": SDPBackend.CUDNN_ATTENTION}
-        return sdpa_kernel([mapping[backend]])
-    except Exception:
+        selected = getattr(SDPBackend, enum_names[backend])
+    except (ImportError, AttributeError):
         pass
-    import contextlib
+    else:
+        return sdpa_kernel([selected])
     flags = {"flash": "enable_flash", "mem_efficient": "enable_mem_efficient",
              "math": "enable_math", "cudnn": "enable_cudnn"}
-    if backend == "cudnn" or not hasattr(torch.backends.cuda, "sdp_kernel"):
-        raise RuntimeError("no sdpa_kernel API and no legacy flags for "
-                           + backend)
-    kw = {v: (k == backend) for k, v in flags.items()
-          if k != "cudnn"}
-    return torch.backends.cuda.sdp_kernel(**kw)
+    legacy = getattr(torch.backends.cuda, "sdp_kernel", None)
+    if legacy is not None:
+        parameters = inspect.signature(legacy).parameters
+        if flags[backend] in parameters:
+            return legacy(**{flag: name == backend for name, flag in flags.items()
+                             if flag in parameters})
+    raise RuntimeError(f"no SDPA API for forcing {backend}")
 
 
 def main():

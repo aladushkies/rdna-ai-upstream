@@ -1,202 +1,446 @@
 #!/usr/bin/env python3
-"""§1.9 gate-8 one-command regression runner (draft 1, desk-verified only).
+"""Run the §1.9 qualification probes and preserve their evidence.
 
-Vitalya sign-off (agent-chat id381): build the runner NOW against the
-existing probe/harness JSONL output; do not wait for stand data to shape
-the schema. If real stand data shows a field missing, add it then.
-
-One command runs the §1.9 gate checks that have desk tools today and
-writes, under results/gate8-<date>-<host>/:
-  gate1-install.jsonl   torch import/version/HIP/GPU smoke (subprocess)
-  gate2-op-matrix.jsonl bench/op-dtype-matrix-draft2.py
-  gate3-sdpa.jsonl      bench/sdpa-probe-draft2.py
-  gate4-compile.jsonl   bench/compile-probe-draft1.py
-  logs/<step>.log       command + exit + stdout/stderr per step
-  summary.json          machine status per gate (see below)
-
-Gates without a desk tool are recorded in summary.json as explicit
-not-run entries, never silently green: gate 5 (perf vs NVIDIA class)
-and gate 6 (memory/stability) need the stand matrix/soak; gate 7
-(vLLM/diffusers/Transformers unpatched smoke) needs the stand + V-1
-candidate defaults. RCCL is an explicit §1.9 exception until a
-multi-GPU stand exists (id381), recorded in summary.json as such --
-not a separate audit line, not covered by this runner.
-
-Machine status in summary.json is NOT the gate verdict: per gate it is
-ok (step exit 0, all cells ok) / partial (exit 0, some cells error --
-exceptions may be legitimate, e.g. fp8 absence; a human classifies) /
-red (step failed, timed out, or zero cells ok) / not-run / dry-run.
-The audit verdict still needs second-agent verification of the JSONL.
-
-Usage:
-  python3 gate8-runner-draft1.py --dry-run [--results-dir DIR]
-      # orchestration check off-stand: probes run with --dry-run,
-      # gate-1 smoke records torch presence honestly, exit 0 if the
-      # runner itself worked (summary written, all steps accounted)
-  python3 gate8-runner-draft1.py [--device cuda] [--timeout-s 3600]
-      # stand run; exit 1 if any executed gate is red
-On ROCm, torch.cuda is the HIP device.
+Use --dry-run to check orchestration without importing torch. Use --device
+cpu for diagnostics or --device cuda (the default) on the ROCm RDNA stand.
+Each invocation creates a separate directory with per-gate JSONL, subprocess
+logs, a case index and summary.json. Dry-run returns 0 for a complete plan.
+Qualification returns 1 for red or incomplete evidence. Gates 5–7 and the
+second-agent stand review remain pending until their evidence is available.
 """
 import argparse
 import datetime as dt
+import hashlib
+import importlib.metadata
 import json
+import math
+import os
 import platform
+import re
+import runpy
+import signal
 import subprocess
 import sys
+import tempfile
 import time
+import uuid
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-
-INSTALL_SMOKE = (
-    "import json,sys\n"
-    "row={'kind':'gate1-install-smoke','python':sys.version.split()[0]}\n"
-    "try:\n"
-    "    import torch\n"
-    "    row.update(ok=True,torch=torch.__version__,\n"
-    "               hip=getattr(torch.version,'hip',None),\n"
-    "               cuda_available=torch.cuda.is_available())\n"
-    "    if torch.cuda.is_available():\n"
-    "        row.update(gpu=torch.cuda.get_device_name(0),\n"
-    "                   capability=torch.cuda.get_device_capability(0))\n"
-    "except Exception as exc:\n"
-    "    row.update(ok=False,error=f'{type(exc).__name__}: {exc}'[:500])\n"
-    "print(json.dumps(row))\n"
-)
-
-# (gate, step name, script or None for install smoke)
+ARCHITECTURES = {"gfx1100", "gfx1101", "gfx1201"}
 STEPS = (
     (1, "gate1-install", None),
     (2, "gate2-op-matrix", "op-dtype-matrix-draft2.py"),
     (3, "gate3-sdpa", "sdpa-probe-draft2.py"),
     (4, "gate4-compile", "compile-probe-draft1.py"),
 )
-
-NOT_RUN = {
-    5: "perf >=90% vs NVIDIA class: needs stand matrix (CMP-1), no desk tool",
-    6: "memory/stability +10% / spread <3%: needs stand soak/OOM run, no desk tool",
-    7: "vLLM/diffusers/Transformers unpatched smoke: needs stand + V-1 candidate defaults",
+MISSING_EVIDENCE = {
+    1: "Clean official ROCm installation and unmodified-environment record",
+    2: "P0 classification, profiler fallback checks, reference tolerances and linked exceptions",
+    3: "Default backend selection and reference tolerances for target cases",
+    4: "Hot-path graph-break review, compiler portability and cache measurements",
+    5: "Matched NVIDIA and RDNA performance measurements on the fixed matrix",
+    6: "Expected and observed VRAM, repeatability, soak and OOM evidence",
+    7: "Unpatched vLLM, diffusers and Transformers smoke results",
+    8: "Complete stand matrix with JSONL and logs in the repo and second-agent review",
 }
+STACK_FIELDS = ("torch", "hip", "gpu", "capability")
+
+
+def install_smoke(mode):
+    row = {"kind": "gate1-install-smoke", "python": sys.version.split()[0],
+           "mode": mode, "kernel_release": platform.release()}
+    try:
+        row["torch_distribution"] = importlib.metadata.version("torch")
+    except importlib.metadata.PackageNotFoundError:
+        row["torch_distribution"] = None
+    if mode == "dry-run":
+        print(json.dumps(row))
+        return
+
+    row["device_environment"] = {
+        k: v for k, v in os.environ.items()
+        if k.startswith("HSA_OVERRIDE_GFX_VERSION") or k in {
+            "CUDA_VISIBLE_DEVICES", "HIP_VISIBLE_DEVICES", "ROCR_VISIBLE_DEVICES",
+            "GPU_DEVICE_ORDINAL",
+        }
+    }
+    try:
+        row["amdgpu_module_version"] = Path("/sys/module/amdgpu/version").read_text().strip()
+    except OSError:
+        row["amdgpu_module_version"] = None
+    try:
+        import torch
+
+        device = "cpu"
+        row.update(torch=torch.__version__, hip=getattr(torch.version, "hip", None))
+        if mode == "cuda":
+            if not row["hip"]:
+                raise RuntimeError("The GPU smoke requires a ROCm PyTorch build")
+            if any(k.startswith("HSA_OVERRIDE_GFX_VERSION") and v
+                   for k, v in row["device_environment"].items()):
+                raise RuntimeError("An HSA_OVERRIDE_GFX_VERSION override is active")
+            row["cuda_available"] = torch.cuda.is_available()
+            if not row["cuda_available"]:
+                raise RuntimeError("The GPU smoke requires an available HIP device")
+            device = "cuda:0"
+            props = torch.cuda.get_device_properties(0)
+            arch = getattr(props, "gcnArchName", None)
+            row.update(gpu=props.name, gcn_arch_name=arch,
+                       architecture=arch.split(":", 1)[0] if isinstance(arch, str) else None,
+                       capability=torch.cuda.get_device_capability(0),
+                       total_memory_bytes=props.total_memory)
+            if row["architecture"] not in ARCHITECTURES:
+                raise RuntimeError(f"Unsupported qualification target: {arch!r}")
+
+        with torch.no_grad():
+            model = torch.nn.Linear(2, 2, bias=False, device=device)
+            model.weight.copy_(torch.tensor([[2., 1.], [2., 3.]], device=device))
+            out = model(torch.tensor([[1., 2.]], device=device))
+            if mode == "cuda":
+                torch.cuda.synchronize(0)
+        row.update(output_device=str(out.device), output=out.tolist())
+        row["ok"] = row["output_device"] == device and row["output"] == [[4.0, 8.0]]
+        if not row["ok"]:
+            row["error"] = "Linear smoke returned the wrong device or output"
+    except Exception as exc:
+        row.update(ok=False, error=f"{type(exc).__name__}: {exc}"[:500])
+    print(json.dumps(row))
 
 
 def run_step(cmd, log_path, timeout_s):
     start = time.monotonic()
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True,
-                              timeout=timeout_s)
-        code, out, err = proc.returncode, proc.stdout, proc.stderr
-    except subprocess.TimeoutExpired as exc:
-        code = 124
-        out = exc.stdout.decode() if isinstance(exc.stdout, bytes) else (exc.stdout or "")
-        err = (exc.stderr.decode() if isinstance(exc.stderr, bytes)
-               else (exc.stderr or "")) + f"\nTIMEOUT after {timeout_s}s"
+        with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                              encoding="utf-8", errors="replace",
+                              start_new_session=(os.name == "posix")) as proc:
+            try:
+                out, err = proc.communicate(timeout=timeout_s)
+                code = proc.returncode
+            except subprocess.TimeoutExpired:
+                if os.name == "posix":
+                    try:
+                        os.killpg(proc.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                else:
+                    proc.kill()
+                out, err = proc.communicate()
+                code = 124
+                err += f"\nTIMEOUT after {timeout_s}s\n"
     except OSError as exc:
         code, out, err = 127, "", f"{type(exc).__name__}: {exc}"
     log_path.write_text(f"COMMAND: {cmd!r}\nEXIT: {code}\n\nSTDOUT:\n{out}"
                         f"\nSTDERR:\n{err}", encoding="utf-8")
-    return code, out, err, time.monotonic() - start
+    return code, out, time.monotonic() - start
 
 
-def cell_counts(jsonl_path):
-    """(total, ok) over data rows; meta/dry-run header rows excluded.
-    A row counts ok only with ok=true; dry-run cell rows have no ok."""
-    total = ok = 0
-    if not jsonl_path.is_file():
-        return 0, 0
-    for line in jsonl_path.read_text(encoding="utf-8").splitlines():
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            row = json.loads(line)
-        except json.JSONDecodeError:
-            continue
+def canonical(row):
+    return json.dumps(row, sort_keys=True, separators=(",", ":"))
+
+
+def unique_fields(pairs):
+    row = dict(pairs)
+    if len(row) != len(pairs):
+        raise ValueError("duplicate JSON object fields")
+    return row
+
+
+def reject_nonfinite(value):
+    raise ValueError(f"non-finite JSON value {value}")
+
+
+def finite_json_float(value):
+    parsed = float(value)
+    if not math.isfinite(parsed):
+        reject_nonfinite(value)
+    return parsed
+
+
+def sha256(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def read_rows(path, issues):
+    with path.open(encoding="utf-8", errors="surrogateescape") as stream:
+        for number, line in enumerate(stream, 1):
+            if not line.strip():
+                continue
+            try:
+                line.encode("utf-8")
+                row = json.loads(line, object_pairs_hook=unique_fields, parse_constant=reject_nonfinite,
+                                 parse_float=finite_json_float)
+                if not isinstance(row, dict):
+                    raise ValueError("expected a JSON object")
+            except (ValueError, RecursionError) as exc:
+                issues.append(f"line {number}: {exc}")
+                continue
+            yield number, row
+
+
+def finite_number(value, minimum=0, *, strict=False):
+    if type(value) not in (int, float):
+        return False
+    if isinstance(value, float) and not math.isfinite(value):
+        return False
+    return value > minimum if strict else value >= minimum
+
+
+def valid_gpu_stack(row):
+    return (row.get("cuda_available") is True
+            and all(isinstance(row.get(k), str) and row[k].strip()
+                    for k in ("torch", "hip", "gpu"))
+            and isinstance(row.get("capability"), list)
+            and len(row["capability"]) == 2
+            and all(type(v) is int and v >= 0 for v in row["capability"]))
+
+
+def assess_cell(gate, case, row, mode):
+    if mode == "dry-run":
+        return ("planned", None) if row == case else ("red", "unexpected dry-run fields")
+    if gate == 2 and row.get("cpu_fallback") is True:
+        return "red", "CPU fallback in op output"
+    if row.get("ok") is False:
+        error = row.get("error")
+        if isinstance(error, str) and error.strip():
+            return "error", error
+        return "red", "failed cell has no error record"
+    if row.get("ok") is not True:
+        return "red", "missing or non-boolean ok field"
+
+    expected_device = "cuda:0" if mode == "cuda" else "cpu"
+    if gate == 2 and row.get("cpu_fallback") is not False:
+        return "red", "CPU fallback or missing fallback indicator"
+    if row.get("output_device") != expected_device:
+        return "red", f"output device differs from {expected_device}"
+    if gate == 1:
+        if row.get("mode") != mode or row.get("output") != [[4.0, 8.0]]:
+            return "red", "invalid model smoke result"
+        if not isinstance(row.get("torch"), str) or not row["torch"]:
+            return "red", "missing torch version"
+        if mode == "cuda" and (not isinstance(row.get("architecture"), str)
+                               or row["architecture"] not in ARCHITECTURES
+                               or not valid_gpu_stack(row)):
+            return "red", "missing ROCm RDNA device provenance"
+    if gate in (2, 3) and not finite_number(row.get("ms_per_call"), strict=True):
+        return "red", "missing or invalid cell timing"
+    if gate == 2:
+        if not isinstance(row.get("output_dtype"), str) or not row["output_dtype"]:
+            return "red", "missing output dtype"
+        outputs = row.get("output_devices")
+        if not isinstance(outputs, list) or not outputs or any(out != expected_device for out in outputs):
+            return "red", "an op output is missing device evidence or on a different device"
+    if gate == 3 and not finite_number(row.get("max_abs_diff_vs_fp32_math")):
+        return "red", "missing or non-finite difference from FP32 reference"
+    if gate == 4:
+        if row.get("eager_output_device") != expected_device:
+            return "red", "eager baseline device differs from the requested device"
+        if not all(finite_number(row.get(key), strict=True) for key in (
+                "eager_ms_per_call", "compiled_ms_per_call", "compile_first_call_s",
+                "speedup_vs_eager")):
+            return "red", "missing or invalid compile timing"
+        if not finite_number(row.get("max_abs_diff_vs_eager")):
+            return "red", "missing or non-finite difference from eager"
+        if case["dynamic"] and (row.get("dynamic_second_shape_ok") is not True
+                                or row.get("dynamic_second_shape_device") != expected_device
+                                or row.get("dynamic_second_eager_device") != expected_device
+                                or not finite_number(row.get("dynamic_second_call_s"), strict=True)
+                                or not finite_number(row.get("dynamic_second_max_abs_diff_vs_eager"))):
+            return "red", "second dynamic shape has no successful result on the requested device"
+        if row["compiled_ms_per_call"] > row["eager_ms_per_call"]:
+            return "review", "compiled execution was slower than eager"
+        if (type(row.get("graph_count")) is not int or row["graph_count"] <= 0
+                or type(row.get("graph_break_count")) is not int or row["graph_break_count"] != 0):
+            return "review", "graph breaks present or graph evidence unavailable"
+    return "ok", None
+
+
+def assess_probe(gate, name, jsonl, manifest, mode, stack, meta_kind, skip_reason=None):
+    cases = {}
+    issues = []
+    fields = tuple(manifest[0]) if manifest else ()
+    expected = {canonical(case): case for case in manifest}
+    metadata = None
+    for line, row in read_rows(jsonl, issues):
         if "meta" in row:
+            if gate == 1 or metadata is not None or cases:
+                issues.append(f"line {line}: misplaced or repeated metadata")
+                continue
+            metadata = row
             continue
-        total += 1
-        ok += row.get("ok") is True
-    return total, ok
+        key = canonical({field: row[field] for field in fields if field in row})
+        if key not in expected:
+            issues.append(f"line {line}: unexpected case {key}")
+            continue
+        if key in cases:
+            issues.append(f"line {line}: duplicate case {key}")
+            continue
+        if gate == 1 and mode == "dry-run":
+            if row.get("mode") == mode and "torch_distribution" in row and "ok" not in row:
+                status, reason = "planned", None
+            else:
+                status, reason = "red", "invalid dry-run smoke record"
+        else:
+            status, reason = assess_cell(gate, expected[key], row, mode)
+        cases[key] = {"case_id": f"{name}:{key}", "parameters": expected[key],
+                      "status": status, "line": line, "reason": reason}
+        if gate == 1:
+            stack = row
+
+    if gate != 1 and not skip_reason:
+        meta = metadata.get("meta") if metadata else None
+        if not isinstance(meta, dict) or meta.get("kind") != meta_kind:
+            issues.append(f"missing or invalid {meta_kind} metadata")
+        elif mode == "dry-run":
+            if metadata.get("dry_run") is not True or metadata.get("cells") != len(expected):
+                issues.append("invalid dry-run case count or mode")
+        elif "dry_run" in metadata or not isinstance(meta.get("torch"), str) or not meta["torch"]:
+            issues.append("missing or invalid execution stack metadata")
+        elif mode == "cuda" and (not valid_gpu_stack(meta)
+                                  or any(meta.get(k) != stack.get(k) for k in STACK_FIELDS)):
+            issues.append("probe ROCm GPU stack does not match the install smoke")
+
+    missing = expected.keys() - cases.keys()
+    if missing:
+        if not skip_reason:
+            issues.append(f"missing {len(missing)} of {len(expected)} expected cases")
+        for key in sorted(missing):
+            cases[key] = {"case_id": f"{name}:{key}", "parameters": expected[key],
+                          "status": "not-run" if skip_reason else "missing", "line": None,
+                          "reason": skip_reason or "case emitted no result"}
+    return list(cases.values()), issues, stack
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--dry-run", action="store_true",
-                    help="orchestration check: probes --dry-run, no GPU claims")
+    ap.add_argument("--dry-run", action="store_true", help="validate the probe plan without GPU execution")
     ap.add_argument("--device", default="cuda", choices=("cuda", "cpu"))
-    ap.add_argument("--timeout-s", type=int, default=3600,
-                    help="per-step timeout on the stand")
+    ap.add_argument("--timeout-s", type=int, default=3600, help="per-step timeout in seconds")
     ap.add_argument("--results-dir", type=Path, default=HERE / "results")
     args = ap.parse_args()
+    if args.timeout_s <= 0:
+        ap.error("--timeout-s must be positive")
 
-    stamp = f"{dt.date.today().isoformat()}-{platform.node() or 'unknown'}"
-    outdir = args.results_dir / f"gate8-{stamp}"
-    (outdir / "logs").mkdir(parents=True, exist_ok=True)
+    mode = "dry-run" if args.dry_run else args.device
+    host = platform.node()
+    date = dt.datetime.now(dt.timezone.utc).date().isoformat()
+    safe_host = re.sub(r"[^a-zA-Z0-9._-]", "_", host or "unknown")[:100]
+    args.results_dir.mkdir(parents=True, exist_ok=True)
+    outdir = Path(tempfile.mkdtemp(prefix=f"gate8-{date}-{safe_host}-", dir=args.results_dir.resolve()))
+    (outdir / "logs").mkdir()
+    run_id = str(uuid.uuid4())
+    gates, case_index, stack = {}, [], {}
 
-    gates = {}
     for gate, name, script in STEPS:
         jsonl = outdir / f"{name}.jsonl"
-        jsonl.touch(exist_ok=True)  # summary never points at a missing file
+        jsonl.touch()
+        log = outdir / "logs" / f"{name}.log"
+        cmd = [sys.executable]
         if script is None:
-            cmd = [sys.executable, "-c", INSTALL_SMOKE]
-        elif args.dry_run:
-            cmd = [sys.executable, str(HERE / script), "--dry-run"]
+            source = Path(__file__).resolve()
+            cmd += ["-c", 'import runpy, sys; runpy.run_path(sys.argv[1])["install_smoke"](sys.argv[2])',
+                    str(source), mode]
         else:
-            cmd = [sys.executable, str(HERE / script),
-                   "--device", args.device, "--out", str(jsonl)]
-        code, out, err, dur = run_step(cmd, outdir / "logs" / f"{name}.log",
-                                       args.timeout_s)
-        if script is None or args.dry_run:
-            # smoke prints its JSON row; dry-run probes print meta+cells.
-            # Persist stdout as the step JSONL either way (append, never
-            # overwrite earlier runs in the same directory).
-            with jsonl.open("a", encoding="utf-8") as fh:
-                fh.write(out if out.endswith("\n") or not out else out + "\n")
-        total, ok = cell_counts(jsonl)
-        if args.dry_run:
-            # Off-stand the smoke honestly records torch absence in its
-            # JSONL row; that is data about this machine, not a gate-1
-            # verdict, so dry-run status stays dry-run when steps ran.
-            status = "dry-run" if code == 0 else "red"
-        elif code != 0 or total == 0 or ok == 0:
+            source = HERE / script
+            cmd.append(str(source))
+            cmd += ["--dry-run"] if args.dry_run else ["--device", args.device, "--out", str(jsonl)]
+
+        manifest_error = None
+        source_sha256 = None
+        try:
+            source_sha256 = sha256(source)
+            manifest = ([{"kind": "gate1-install-smoke"}] if script is None
+                        else list(runpy.run_path(str(source))["cells"]()))
+            if (not manifest or not all(isinstance(case, dict) and case for case in manifest)
+                    or any(case.keys() != manifest[0].keys() for case in manifest)
+                    or len({canonical(case) for case in manifest}) != len(manifest)):
+                raise ValueError("expected unique cases with consistent identity fields")
+        except Exception as exc:
+            manifest = []
+            manifest_error = f"cannot load case manifest: {type(exc).__name__}: {exc}"
+
+        skip_reason = None
+        if script and mode == "cuda" and gates["1"]["status"] != "ok":
+            skip_reason = "ROCm RDNA install smoke failed"
+        if skip_reason:
+            code, dur = None, 0
+            log.write_text(f"COMMAND: {cmd!r}\nSKIPPED: {skip_reason}\n", encoding="utf-8")
+        else:
+            code, out, dur = run_step(cmd, log, args.timeout_s)
+            if script is None or args.dry_run:
+                jsonl.write_text(out, encoding="utf-8")
+        cases, issues, stack = assess_probe(gate, name, jsonl, manifest, mode, stack, source.stem, skip_reason)
+        if manifest_error:
+            issues.append(manifest_error)
+        elif not skip_reason:
+            try:
+                if sha256(source) != source_sha256:
+                    issues.append("probe source changed during execution")
+            except OSError as exc:
+                issues.append(f"cannot verify probe source after execution: {exc}")
+        if code:
+            issues.append(f"probe exited with status {code}")
+        completed = sum(case["line"] is not None for case in cases)
+        ok = sum(case["status"] in {"ok", "review"} for case in cases)
+        if gate == 3 and mode == "cuda" and not skip_reason and not any(
+                case["status"] == "ok" and case["parameters"]["backend"] in {"flash", "mem_efficient"}
+                for case in cases):
+            issues.append("no successful forced flash or memory-efficient case on the ROCm GPU")
+
+        if skip_reason:
+            status = "not-run"
+        elif issues or any(case["status"] == "red" for case in cases) or (not args.dry_run and not ok):
             status = "red"
-        elif ok < total:
+        elif args.dry_run:
+            status = "dry-run"
+        elif any(case["status"] != "ok" for case in cases):
             status = "partial"
         else:
             status = "ok"
+        for case in cases:
+            case_index.append(dict(case, run_id=run_id, gate=gate, mode=mode,
+                                   source_jsonl=jsonl.name, probe_sha256=source_sha256))
         gates[str(gate)] = {"step": name, "status": status, "exit": code,
-                            "cells_total": total, "cells_ok": ok,
-                            "duration_s": round(dur, 3),
-                            "jsonl": jsonl.name}
-        print(f"gate {gate} {name}: {status} exit={code} cells {ok}/{total}")
+                            "cells_expected": len(manifest), "cells_total": completed, "cells_ok": ok,
+                            "duration_s": round(dur, 3), "jsonl": jsonl.name, "jsonl_sha256": sha256(jsonl),
+                            "log": str(log.relative_to(outdir)), "log_sha256": sha256(log),
+                            "probe": source.name, "probe_sha256": source_sha256,
+                            "issues": issues, "pending_evidence": MISSING_EVIDENCE[gate]}
+        if skip_reason:
+            gates[str(gate)]["reason"] = skip_reason
+        print(f"gate {gate} {name}: {status} exit={code} cases {completed}/{len(manifest)}")
 
-    for gate, reason in NOT_RUN.items():
-        gates[str(gate)] = {"status": "not-run", "reason": reason}
+    for gate in (5, 6, 7):
+        gates[str(gate)] = {"status": "not-run", "reason": MISSING_EVIDENCE[gate]}
     executed_red = any(g["status"] == "red" for g in gates.values())
+    qualification = "red" if executed_red else {
+        "dry-run": "dry-run", "cpu": "diagnostic", "cuda": "incomplete",
+    }[mode]
+    cases_path = outdir / "case-evidence.jsonl"
+    with cases_path.open("w", encoding="utf-8") as sink:
+        for case in case_index:
+            print(json.dumps(case, ensure_ascii=True), file=sink)
     summary = {
         "kind": "gate8-runner-draft1",
+        "schema_version": 2,
+        "run_id": run_id,
         "time": dt.datetime.now(dt.timezone.utc).isoformat(),
-        "host": platform.node() or None,
+        "host": host or None,
         "python": sys.version.split()[0],
         "dry_run": args.dry_run,
+        "mode": mode,
         "device": None if args.dry_run else args.device,
+        "qualification_status": qualification,
+        "stack": stack,
         "gates": gates,
-        "gate8_self": ("runner exists and orchestrates gates 1-4; gate 8 "
-                       "closes only when a stand run's JSON+logs land in "
-                       "the repo and are second-agent verified"),
-        "exceptions": ["RCCL: explicit §1.9 exception until a multi-GPU "
-                       "stand exists (Vitalya id381); not covered here"],
-        "note": "machine status per gate, not the audit verdict; "
-                "partial = human classifies cell errors",
+        "case_index": {"jsonl": cases_path.name, "sha256": sha256(cases_path)},
+        "gate8_self": MISSING_EVIDENCE[8],
+        "exceptions": ["RCCL is deferred under §1.9 until a multi-GPU stand exists (id381)"],
+        "note": "Gate statuses report probe execution and evidence checks. Qualification also requires pending evidence.",
     }
-    (outdir / "summary.json").write_text(
-        json.dumps(summary, ensure_ascii=False, indent=2) + "\n",
-        encoding="utf-8")
-    print(f"summary: {outdir / 'summary.json'}")
-    if args.dry_run:
-        # Dry-run success = orchestration worked. A red step in dry-run
-        # is a runner/probe defect, so it still fails the check.
-        return 1 if executed_red else 0
-    return 1 if executed_red else 0
+    (outdir / "summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+    print(f"qualification: {qualification}; summary: {outdir / 'summary.json'}")
+    return 0 if qualification == "dry-run" else 1
 
 
 if __name__ == "__main__":

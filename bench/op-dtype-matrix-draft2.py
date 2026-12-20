@@ -143,13 +143,21 @@ def run_cell(torch, F, cell, device, repeats):
             if device != "cpu":
                 torch.cuda.synchronize()
             row["ms_per_call"] = (time.perf_counter() - t0) * 1000 / repeats
-        first = out[0] if isinstance(out, (tuple, list)) else out
-        row["ok"] = True
+        outputs = out if isinstance(out, (tuple, list)) else (out,)
+        first = outputs[0]
         row["output_device"] = str(first.device)
         row["output_dtype"] = str(first.dtype)
-        # silent CPU fallback is the finding §1.9 hunts for
-        row["cpu_fallback"] = bool(device != "cpu"
-                                   and first.device.type == "cpu")
+        row["output_devices"] = [str(tensor.device) for tensor in outputs]
+        row["cpu_fallback"] = device != "cpu" and any(
+            tensor.device.type == "cpu" for tensor in outputs)
+        for tensor in outputs:
+            if tensor.is_floating_point() or tensor.is_complex():
+                values = tensor.cpu()
+                if values.dtype == getattr(torch, "float8_e4m3fn", None):
+                    values = values.float()
+                if not torch.isfinite(values).all().item():
+                    raise RuntimeError("Op output contains non-finite values")
+        row["ok"] = True
     except Exception as exc:
         row["ok"] = False
         row["error"] = f"{type(exc).__name__}: {exc}"[:500]

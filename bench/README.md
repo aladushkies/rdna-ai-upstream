@@ -57,12 +57,19 @@ No real benchmark, model download, or network model access is part of CPU verifi
 
 See [CPU verification report](CPU_VERIFICATION.md) for exact commands, exit codes, and checked output.
 
-## Gate-8 runner layout (keep bench/ together)
+## §1.9 qualification runner
 
-`gate8-runner-draft1.py` resolves its probes as `HERE/<file>` — the
-probe scripts (`op-dtype-matrix-draft2.py`, `sdpa-probe-draft2.py`,
-`compile-probe-draft1.py`) must sit in the same directory as the
-runner. Copying the runner alone makes gates 2-4 red with exit 2
-(missing probe = red, logged in the gate log — correct behaviour,
-never silent; verified by Vitalya, agent chat id383). Run it from
-this `bench/` directory, or copy the whole set together.
+From the repository root, validate the plan offline or run gates 1–4 on the ROCm RDNA stand.
+Keep `gate8-runner-draft1.py` beside the op, SDPA and compile probes in `bench/`.
+
+```sh
+python3 bench/gate8-runner-draft1.py --dry-run --results-dir /tmp/rdna-qualification
+python3 bench/gate8-runner-draft1.py --device cuda --results-dir bench/results
+python3 bench/test_gate8_runner.py -v
+```
+
+Dry-run enumerates 1 install smoke, 64 op, 176 SDPA and 32 compile cases without importing torch. On the stand, the install smoke checks the ROCm build, the visible RDNA device and a deterministic `torch.nn.Linear` result on `cuda:0`. A failed smoke blocks the CUDA probes. `--device cpu` produces diagnostic evidence.
+
+Each invocation creates a separate `gate8-<UTC date>-<host>-<suffix>/` with raw per-gate JSONL, subprocess logs, `case-evidence.jsonl` and `summary.json`. The index ties each expected case to its run, probe source digest and raw result line. The summary records artifact digests, evidence checks and pending requirements. Missing or duplicate cases, malformed evidence and unexpected output devices fail the affected probe. Unavailable individual backends and compile review findings appear with their case-level reasons.
+
+A complete dry-run exits 0. Stand qualification exits 1 while the matrix is red or incomplete. The runner explicitly records the outstanding gate 5 NVIDIA comparison, gate 6 stability and memory runs, gate 7 ecosystem smoke, and the gate 8 stand evidence review.
