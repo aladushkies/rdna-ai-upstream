@@ -1,0 +1,21 @@
+diff --git a/vllm/models/deepseek_v4/sparse_mla.py b/vllm/models/deepseek_v4/sparse_mla.py
+index 0e6e0d2..56e5399 100644
+--- a/vllm/models/deepseek_v4/sparse_mla.py
++++ b/vllm/models/deepseek_v4/sparse_mla.py
+@@ -333,7 +333,15 @@ def build_c128a_topk_metadata(
+     # TODO: support adaptive-width decode on SM120 (needs the FlashInfer
+     # SM120 kernel to accept a real row stride for eidx).
+     capability = current_platform.get_device_capability()
+-    if capability is not None and capability.major == 12:
++    # On ROCm, gfx1201 reports capability (12, 0), so the SM120 arm below
++    # would fire on AMD GPUs even though the FlashInfer SM120 kernel it
++    # serves does not exist there. Guard on HIP explicitly so ROCm takes
++    # the adaptive-width path every other arch gets.
++    if (
++        capability is not None
++        and capability.major == 12
++        and torch.version.hip is None
++    ):
+         global_decode = global_decode_buffer[:num_decode_tokens]
+     else:
+         global_decode = global_decode_buffer[:num_decode_tokens, :max_compressed_tokens]

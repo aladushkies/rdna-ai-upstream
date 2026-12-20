@@ -1,0 +1,52 @@
+diff --git a/src/diffusers/models/attention_dispatch.py b/src/diffusers/models/attention_dispatch.py
+index 886228f..41aafd7 100644
+--- a/src/diffusers/models/attention_dispatch.py
++++ b/src/diffusers/models/attention_dispatch.py
+@@ -483,9 +483,15 @@ def _check_device_cuda(query: torch.Tensor, key: torch.Tensor, value: torch.Tens
+ def _check_device_cuda_atleast_smXY(major: int, minor: int) -> Callable:
+     def check_device_cuda(query: torch.Tensor, key: torch.Tensor, value: torch.Tensor, **kwargs) -> None:
+         _check_device_cuda(query, key, value)
+-        if torch.cuda.get_device_capability(query.device) < (major, minor):
++        # On ROCm, `device.type` is also "cuda" and `get_device_capability()` returns the
++        # GCN-derived (11, 0)/(12, 0) on RDNA3/4, which passes every sm80/sm90 threshold
++        # even though the SageAttention backends gated by this constraint require NVIDIA
++        # CUDA kernels. Reject HIP explicitly so the constraint fails here with a clear
++        # error instead of later inside the CUDA kernel import/call.
++        if torch.version.hip is not None or torch.cuda.get_device_capability(query.device) < (major, minor):
+             raise ValueError(
+-                f"Query, key, and value must be on a CUDA device with compute capability >= {major}.{minor}."
++                f"Query, key, and value must be on a CUDA device with compute capability >= {major}.{minor} "
++                "(NVIDIA CUDA; ROCm/HIP is not supported by this backend)."
+             )
+ 
+     return check_device_cuda
+diff --git a/src/diffusers/quantizers/gguf/utils.py b/src/diffusers/quantizers/gguf/utils.py
+index e9fd8db..cc2e3b4 100644
+--- a/src/diffusers/quantizers/gguf/utils.py
++++ b/src/diffusers/quantizers/gguf/utils.py
+@@ -34,6 +34,9 @@ if is_accelerate_available():
+ can_use_cuda_kernels = (
+     os.getenv("DIFFUSERS_GGUF_CUDA_KERNELS", "false").lower() in ["1", "true", "yes"]
+     and torch.cuda.is_available()
++    # On ROCm, `is_available()` is True and RDNA3/4 report capability (11, 0)/(12, 0),
++    # so the >= 7 check alone would select the CUDA ggml kernel package on AMD GPUs.
++    and torch.version.hip is None
+     and torch.cuda.get_device_capability()[0] >= 7
+ )
+ if can_use_cuda_kernels and is_kernels_available():
+diff --git a/src/diffusers/quantizers/nunchaku/nunchaku_quantizer.py b/src/diffusers/quantizers/nunchaku/nunchaku_quantizer.py
+index b8f20d7..a090d5f 100644
+--- a/src/diffusers/quantizers/nunchaku/nunchaku_quantizer.py
++++ b/src/diffusers/quantizers/nunchaku/nunchaku_quantizer.py
+@@ -30,7 +30,10 @@ class NunchakuLiteQuantizer(DiffusersQuantizer):
+         import torch
+ 
+         cuda_available = torch.cuda.is_available()
+-        if not cuda_available:
++        # On ROCm, `is_available()` is True and RDNA3/4 report capability (11, 0)/(12, 0),
++        # which passes every capability check below, so without the HIP check a Nunchaku
++        # checkpoint would be accepted on an AMD GPU it cannot run on.
++        if not cuda_available or torch.version.hip is not None:
+             raise ValueError("Loading Nunchaku checkpoints requires a CUDA-capable NVIDIA GPU.")
+ 
+         device_capability = torch.cuda.get_device_capability()
