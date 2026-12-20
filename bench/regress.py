@@ -32,16 +32,19 @@ def eligible(row):
     corr=row.get('correctness',{}).get('status')
     return row.get('status') in ('ok','pass') and corr=='pass'
 def latest_green(path):
-    found={}
+    found={}; problems=[]
     for r in rows(path):
-        if r.get('metrics_mean') and eligible(r): found[key(r)]=r
-    return found
+        if r.get('metrics_mean') and eligible(r):
+            k=key(r)
+            if k in found: problems.append(f'duplicate correctness-pass aggregate cell {k} in {path}')
+            else: found[k]=r
+    return found,problems
 def compare_files(current,baseline,outdir):
     try:
         current_rows=rows(Path(current)); baseline_rows=rows(Path(baseline))
     except (OSError,ValueError) as exc:
         print(f'🔴 REGRESSION: {exc}'); return True
-    base=latest_green(Path(baseline)); fresh=latest_green(Path(current)); hits=[]; problems=[]
+    base,base_problems=latest_green(Path(baseline)); fresh,fresh_problems=latest_green(Path(current)); hits=[]; problems=base_problems+fresh_problems
     if not fresh: problems.append('no correctness-pass aggregate rows in current results')
     if not base: problems.append('no correctness-pass aggregate rows in baseline')
     for k,now in fresh.items():
@@ -51,6 +54,8 @@ def compare_files(current,baseline,outdir):
         if stack_key(now)!=stack_key(old):
             problems.append(f'incomparable stack for {k}: {stack_key(old)} != {stack_key(now)}'); continue
         metrics=set(old.get('metrics_mean',{})) | set(now.get('metrics_mean',{}))
+        if not metrics & set(SLOWER_IS_WORSE):
+            problems.append(f'no known comparable metrics for {k}: {sorted(metrics)}'); continue
         for metric in sorted(metrics & set(SLOWER_IS_WORSE)):
             before=old.get('metrics_mean',{}).get(metric); after=now.get('metrics_mean',{}).get(metric)
             if not finite_metric(before) or not finite_metric(after):

@@ -52,6 +52,25 @@ class RegressTests(unittest.TestCase):
                 self.write(root, "current.jsonl", [row(100, correctness="no-reference")]),
                 self.write(root, "baseline.jsonl", [row(100)]), root))
 
+    def test_unknown_only_metrics_fail_closed(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            current = row(100); current["metrics_mean"] = {"mystery": 1}
+            baseline = row(100); baseline["metrics_mean"] = {"mystery": 1}
+            self.assertTrue(compare_files(
+                self.write(root, "current.jsonl", [current]),
+                self.write(root, "baseline.jsonl", [baseline]), root))
+
+    def test_duplicate_aggregates_fail_closed(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            self.assertTrue(compare_files(
+                self.write(root, "current.jsonl", [row(100), row(101)]),
+                self.write(root, "baseline.jsonl", [row(100)]), root))
+            self.assertTrue(compare_files(
+                self.write(root, "current2.jsonl", [row(100)]),
+                self.write(root, "baseline2.jsonl", [row(100), row(99)]), root))
+
     def test_invalid_jsonl_fails_closed(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
