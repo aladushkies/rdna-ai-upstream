@@ -1,6 +1,6 @@
 # CPU-only patch validation
 
-From the repository root, run all eight patch tests and five defect reproductions with Python 3.9 or later, Git, and CMake 3.27 or later on `PATH`. CMake uses an installed generator such as Unix Makefiles with `make` on Linux. The CK fallback test also requires a GCC- or Clang-compatible C++17 compiler. It uses `c++` by default and accepts a `CXX` override. No PyTorch installation, ROCm SDK, or GPU is required.
+From the repository root, run all ten patch tests and seven defect reproductions with Python 3.9 or later, Git, and CMake 3.27 or later on `PATH`. CMake uses an installed generator such as Unix Makefiles with `make` on Linux. The CK fallback test also requires a GCC- or Clang-compatible C++17 compiler. It uses `c++` by default and accepts a `CXX` override. No PyTorch installation, ROCm SDK, or GPU is required.
 
 ```sh
 python3 patches/run_all_desk_tests.py
@@ -46,7 +46,7 @@ The preflight compares each checkout's full `HEAD` with its pin and verifies the
 | `pytorch-compile-sdpa-rdna/pytorch-sdp_utils.cpp` | [PyTorch `ebe6272a1`](https://github.com/pytorch/pytorch/tree/ebe6272a1b947b14158b75c6ad662c3be82813fd) |
 | `fa-512-rdna-head-cap/llama-fattn-mma-f16.cuh` and `llama-fattn.cu` | [llama.cpp `80d05b1e6`](https://github.com/ggml-org/llama.cpp/tree/80d05b1e6341d6b2c40833417e9b9ce9ea82d3b7) |
 
-The suite exits `0` when all 13 checks pass, including the five expected baseline defect reproductions. Preflight problems are reported as `BLOCKED` and runnable checks continue. Errors in launched checks are reported as `FAIL` with their output. The suite exits `1` for either status. `--verbose` also shows output from passing checks.
+The suite exits `0` when all 17 checks pass, including the seven expected baseline defect reproductions. Preflight problems are reported as `BLOCKED` and runnable checks continue. Errors in launched checks are reported as `FAIL` with their output. The suite exits `1` for either status. `--verbose` also shows output from passing checks.
 
 Both PyTorch CK SDPA tests run the option declarations and architecture filter extracted from the patched CMake sources. The gfx11 and CK fallback test also compiles and executes the patched C++ guards with CPU stubs. The GPU repro in `pytorch-first-line/repro_sdpa_gfx1201.py` and runtime validation of the candidate PyTorch builds require the ROCm stand.
 

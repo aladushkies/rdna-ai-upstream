@@ -19,18 +19,22 @@ TESTS = [
     "diffusers-trio/test_diffusers_trio_guards.py",
     "fa-512-rdna-head-cap/test_fa512_wmma_head.py",
     "fused-indexer-q/test_fused_indexer_q_hip_guards.py",
+    "inkling-moe-ll-bf16-guard/test_inkling_moe_ll_bf16_guard.py",
     "pytorch-first-line/test_ck_sdpa_gfx12_default.py",
     "pytorch-compile-sdpa-rdna/test_compile_sdpa_rdna.py",
     "sparse-mla/test_sparse_mla_hip_guard.py",
     "ssm-state-quant/test_ssm_state_quant_rint.py",
+    "warmup-ll-bf16-guard/test_warmup_ll_bf16_guard.py",
     "ck-source-stack/test_verify_bundled.py",
 ]
 REPROS = [
     "diffusers-trio/repro_diffusers_trio.py",
     "fa-512-rdna-head-cap/repro_fa512_dead_code.py",
     "fused-indexer-q/repro_fused_indexer_q_ptx.py",
+    "inkling-moe-ll-bf16-guard/repro_inkling_moe_ll_bf16.py",
     "sparse-mla/repro_sparse_mla.py",
     "ssm-state-quant/repro_ssm_state_quant.py",
+    "warmup-ll-bf16-guard/repro_warmup_ll_bf16.py",
 ]
 
 CHECKOUTS = {
@@ -49,10 +53,12 @@ CHECKOUT_FILES = {
         "vllm/models/deepseek_v41/common/ops/indexer_k_store.py",
         "vllm/models/deepseek_v41/common/ops/fused_compress_quant_cache.py",
     )),
+    "inkling-moe-ll-bf16-guard": ("VLLM_CLONE", ("vllm/models/inkling/amd/moe.py",)),
     "sparse-mla": ("VLLM_CLONE", ("vllm/models/deepseek_v4/sparse_mla.py",)),
     "ssm-state-quant": ("VLLM_CLONE", (
         "vllm/model_executor/layers/mamba/ops/ssm_state_quantization.py",
     )),
+    "warmup-ll-bf16-guard": ("VLLM_CLONE", ("vllm/model_executor/warmup/kernel_warmup.py",)),
 }
 EXTRA_CHECKOUT_FILES = {
     "fused-indexer-q/repro_fused_indexer_q_ptx.py": (
