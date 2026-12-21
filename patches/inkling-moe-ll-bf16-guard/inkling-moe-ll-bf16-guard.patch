@@ -1,0 +1,22 @@
+--- a/vllm/models/inkling/amd/moe.py
++++ b/vllm/models/inkling/amd/moe.py
+@@ -60,6 +60,11 @@
+ def _linear_with_fp32_out(x: torch.Tensor, weight: torch.Tensor) -> torch.Tensor:
+     leading = list(x.shape[:-1])
+     flat = x.flatten(0, -2)
++    # ll_bf16 is CUDA-only (cutlass-dsl: cute.compile, cuda.bindings);
++    # is_available() is import-only, so on ROCm with cutlass-dsl
++    # installed this branch would be taken (flat.is_cuda is True under
++    # HIP) and crash serving. Require CUDA so ROCm always takes the
++    # torch.mm fallback below.
+     if (
+         flat.shape[0] <= _INKLING_LL_BF16_MAX_TOKENS
+         and flat.dtype == torch.bfloat16
+@@ -69,6 +74,7 @@
+         and weight.is_contiguous()
+         and flat.shape[1] % 8 == 0
+         and current_platform.has_device_capability(90)
++        and current_platform.is_cuda()
+         and ll_bf16.is_available()
+     ):
+         out = ll_bf16.ll_bf16_gemm(flat, weight)

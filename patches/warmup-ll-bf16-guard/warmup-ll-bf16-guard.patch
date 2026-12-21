@@ -1,0 +1,16 @@
+--- a/vllm/model_executor/warmup/kernel_warmup.py
++++ b/vllm/model_executor/warmup/kernel_warmup.py
+@@ -353,7 +353,12 @@
+             worker.scheduler_config.max_num_batched_tokens,
+         )
+ 
+-    if current_platform.has_device_capability(90):
++    # The ll_bf16 router GEMM is CUDA-only (cutlass-dsl: cute.compile,
++    # cuda.bindings); the is_available() probe inside the warmup is
++    # import-only, so on ROCm with cutlass-dsl installed the warmup
++    # would reach cute.compile and fail loudly at startup. Skip it
++    # entirely on non-CUDA platforms.
++    if current_platform.is_cuda() and current_platform.has_device_capability(90):
+         _warmup_ll_bf16_router_gemm(worker.get_model())
+ 
+     _warmup_gemm_rs_ar()
