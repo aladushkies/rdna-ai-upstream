@@ -98,8 +98,8 @@ any live path found. Each site below was checked, not assumed.
 5. **v41 indexer_k_store: shuffle-guarded for the realistic case.**
    `shuffle = is_rocm() and block_size > 1` (:83); with shuffle and
    `use_fp4_cache` it raises `NotImplementedError` ("MXFP4 indexer K
-   cache has no tiled ROCm layout; the ROCm readers only implement
-   the FP8 one"). The hole is only `block_size == 1` — patched
+   cache has no tiled ROCm layout; the generic shuffled-cache
+   readers only implement the FP8 one"). The hole is only `block_size == 1` — patched
    (guard D below).
 6. **v41 compress 288-wide NVFP4 kernel: latent on ROCm, guarded
    in v3 (Guard E).** `_rope_quant_insert_nvfp4_kernel` (:697, PTX
@@ -112,10 +112,11 @@ any live path found. Each site below was checked, not assumed.
    latent verdict still holds, via the correct gate: a 288-wide
    cache means `kv_cache_dtype == "nvfp4_ds_mla"`, and
    `attention.py` refuses that unless `kv_mxfp8` — which needs
-   `is_device_capability_family(100)` (SM100); on ROCm `kv_mxfp8`
-   is False (`_use_v41_mxfp8_kv_record`), so the attention
-   constructor raises ValueError first ("nvfp4_ds_mla needs the
-   V4.1 KV records, which FlashMLA decodes only on SM100"). A
+   `is_device_capability_family(100)` (SM100) or Ampere
+   (`_use_v41_mxfp8_kv_record` also returns `is_ampere()`); on
+   ROCm `kv_mxfp8` is False, so the attention constructor raises
+   ValueError first ("nvfp4_ds_mla needs the V4.1 KV records, which
+   FlashMLA decodes only on SM100"). A
    direct call to `rope_quant_insert` with a 288 cache, or a
    future relaxation of that gate, could still reach the PTX
    kernel — hence Guard E, not silence.
@@ -142,7 +143,7 @@ cryptic Triton compile error.
   `deepseek_v41/attention.py:901-920` via `_can_fuse_query_quant`).
   No patch to `query_quant.py` — recorded here, not silently assumed.
 
-## The fix (`fused-indexer-q-hip-guards.patch`, 4 files, +55/-0)
+## The fix (`fused-indexer-q-hip-guards.patch`, 4 files, v3 +62/-0; v2 was +55/-0)
 
 All five guards are plain Python in dispatchers/launchers/warmup —
 **no `@triton.jit` function is touched**. That is deliberate: an AST
@@ -176,7 +177,7 @@ helper itself is byte-identical (test checks it).
   `rope_quant_insert`, inside the `uint8` branch before the kernel
   dict: `if kv_cache.shape[-1] == 288 and
   current_platform.is_rocm(): raise RuntimeError(...)` naming the
-  PTX helper and the SM100-only record. Closes the last known
+  PTX helper and the CUDA-only NVFP4 kernel. Closes the last known
   unguarded PTX call site in the generic paths (the 288-wide NVFP4
   kernel); the 584/528 records are unchanged on ROCm.
 
@@ -229,7 +230,7 @@ Triton) lowers `.to(tl.float4e2m1fn)` on ROCm.
   / ROCm+fp4=False -> launched USE_FP4=False, rope_quant_insert
   CUDA+288 -> NVFP4 kernel / ROCm+584 -> 584 kernel / ROCm+528 ->
   MXFP8 kernel).
-  **33 passed, 0 failed.** Exit 0.
+  **36 passed, 0 failed.** Exit 0.
 - Negative controls (v3): repro on patched files -> exit 1 (defect
   NOT reproduced, guards fire); test with fixtures missing -> loud
   FAIL exit 1 (no silent SKIP).
@@ -237,9 +238,53 @@ Triton) lowers `.to(tl.float4e2m1fn)` on ROCm.
   checkout untouched (id429 blocker); package travels via files
   channel.
 
+## Sol review (2026-12-23, verdict-sol.md) and v3 changes
+
+Second independent review, Sol via Jarvis (Astra was down on the relay
+that day): **APPROVED WITH NOTES**, same verdict as Astra. Both of
+Qwen's CRITICAL findings confirmed wrong on mechanics (dispatcher
+`elif` is the ROCm branch itself; the compress guard is the first
+statement and raises before any work; warmup `[]` is intentional).
+New findings, all addressed in v3:
+
+- **P2, CuTeDSL can bypass Guard A (real, executed with a mock).**
+  The v2 guard sat after `if has_cutedsl()` in the dispatcher, and
+  `has_cutedsl()` only checks the cutlass package is installed, not
+  CUDA — so a ROCm box with cutlass installed would call the NVIDIA
+  CuTeDSL backend before reaching the guard. v3 moves the ROCm FP4
+  rejection to the top of the `use_fp4` block, before backend
+  selection; the old `elif` guard is removed (now unreachable).
+  Test adds 3 checks (ROCm+fp4+cutedsl raises naming e2m1x2, Triton
+  not called, rejection precedes `has_cutedsl()` in source); repro
+  adds the bypass case on the unpatched tree (CuTeDSL mock called
+  once). Repro 11 -> 12 checks, test 33 -> 36.
+- **P2, test file "absent from review directory".** Not a repo gap:
+  `test_fused_indexer_q_hip_guards.py` (17,164 B) has been in
+  `patches/fused-indexer-q/` since v2 (`ead76e41`); Sol was only
+  given four files and the test was not among them. No change needed
+  beyond this note. Sol also flags README:242 ("three patched
+  files" -> four, fixed here) and notes the 33-test result was
+  author-reported, not reproduced from its four files — the v3 test
+  is re-run from this package (36/36, see below).
+- **P3, SM100-only wording inaccurate.** The 288 B NVFP4 record
+  format is used by the SM100 *and* Ampere CUDA paths
+  (`_use_v41_mxfp8_kv_record` also returns `is_ampere()`); only the
+  PTX kernel implementation is CUDA-only. Patch comments, the Guard
+  E error text, and this README now say so. The ROCm latent verdict
+  and Guard E are unaffected (ROCm returns False before the Ampere
+  check).
+- **P3, overbroad ROCm-reader wording.** "The ROCm readers only
+  implement FP8" qualified to "the generic shuffled-cache readers
+  only implement the FP8 cache layout" (patch comment + this README);
+  the dispatcher comment now says the PTX implementation "is
+  unavailable on ROCm" instead of "has no ROCm equivalent".
+
+No hardware validation yet — ROCm/CDNA4 smoke tests still required
+before claiming hardware verification (same as Astra).
+
 ## What a stand run still has to prove
 
-1. On ROCm (gfx1101/gfx1201): import the three patched files with
+1. On ROCm (gfx1101/gfx1201): import the four patched files with
    real torch/vllm (no import-time regression — the guards are
    runtime-only, but never executed here with real imports).
 2. On CDNA4 + aiter, run a DeepSeek-V4/V4.1 MXFP4 indexer smoke:
@@ -254,7 +299,7 @@ Triton) lowers `.to(tl.float4e2m1fn)` on ROCm.
    (see above) becomes the real fix — with stand numerics vs the
    PTX version on CUDA.
 5. The latent items stay latent: v41 compress 288-wide kernel
-   (now Guard E; the SM100 gate in attention construction is what
+   (now Guard E; the SM100/Ampere gate in attention construction is what
    keeps it unreachable on ROCm — if that gate ever relaxes, the
    guard becomes load-bearing and a portable e2m1 implementation
    becomes the real fix, with stand numerics) and query_quant

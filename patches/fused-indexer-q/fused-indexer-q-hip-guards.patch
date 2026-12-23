@@ -20,7 +20,7 @@ index 70cc9bd..c74a163 100644
              kernel=(
                  _fused_kv_compress_norm_rope_insert_indexer_mxfp4_attn
 diff --git a/vllm/models/deepseek_v4/common/ops/fused_indexer_q.py b/vllm/models/deepseek_v4/common/ops/fused_indexer_q.py
-index 8fb4fa5..fdd12e5 100644
+index 8fb4fa5..022c155 100644
 --- a/vllm/models/deepseek_v4/common/ops/fused_indexer_q.py
 +++ b/vllm/models/deepseek_v4/common/ops/fused_indexer_q.py
 @@ -460,6 +460,11 @@ class FusedIndexerQRopeMxFp4TritonKernel(
@@ -35,61 +35,68 @@ index 8fb4fa5..fdd12e5 100644
          hf_config = vllm_config.model_config.hf_config
          num_heads = int(getattr(hf_config, "index_n_heads", 0) or 0)
          head_dim = int(getattr(hf_config, "index_head_dim", 0) or 0)
-@@ -645,6 +650,18 @@ def fused_indexer_q_rope_quant(
-                 index_q_scale,
-                 index_weights_out,
-             )
-+        elif current_platform.is_rocm():
-+            # The Triton MXFP4 kernel below packs FP4 with CUDA PTX
-+            # (_fp32x2_to_fp4x2, cvt.rn.satfinite.e2m1x2.f32), which has no
-+            # ROCm equivalent; on ROCm the MXFP4 indexer runs on aiter's
-+            # op (rocm_mxfp4_indexer_q_quant). Fail cleanly instead of a
-+            # cryptic Triton compile error (T-1 draft 5 finding 2).
+@@ -600,6 +605,22 @@ def fused_indexer_q_rope_quant(
+     index_weights_out = torch.empty_like(index_weights, dtype=weights_out_dtype)
+ 
+     if use_fp4:
++        # The MXFP4 kernels below pack FP4 with CUDA PTX
++        # (_fp32x2_to_fp4x2, cvt.rn.satfinite.e2m1x2.f32); this PTX
++        # implementation is unavailable on ROCm. Reject BEFORE backend
++        # selection: has_cutedsl() only checks the cutlass package is
++        # installed, not CUDA, so a ROCm box with cutlass installed
++        # would otherwise take the NVIDIA CuTeDSL backend (Sol P2).
++        # On ROCm the MXFP4 indexer runs on aiter's op
++        # (rocm_mxfp4_indexer_q_quant). Fail cleanly instead of a
++        # cryptic Triton compile error (T-1 draft 5 finding 2).
++        if current_platform.is_rocm():
 +            raise RuntimeError(
 +                "fused_indexer_q_rope_quant with use_fp4=True is not "
 +                "supported on ROCm: the Triton MXFP4 kernel packs FP4 "
 +                "with CUDA PTX (cvt.rn.satfinite.e2m1x2.f32); use "
 +                "aiter's rocm_mxfp4_indexer_q_quant instead"
 +            )
-         else:
-             _FUSED_INDEXER_Q_ROPE_MXFP4_TRITON_KERNEL(
-                 positions,
+         assert index_q_head_dim % MXFP4_BLOCK_SIZE == 0, (
+             f"head_dim={index_q_head_dim} must be a multiple of MXFP4 block "
+             f"size {MXFP4_BLOCK_SIZE}"
 diff --git a/vllm/models/deepseek_v41/common/ops/fused_compress_quant_cache.py b/vllm/models/deepseek_v41/common/ops/fused_compress_quant_cache.py
-index 70ea32e..d07ebbf 100644
+index 70ea32e..755fa31 100644
 --- a/vllm/models/deepseek_v41/common/ops/fused_compress_quant_cache.py
 +++ b/vllm/models/deepseek_v41/common/ops/fused_compress_quant_cache.py
-@@ -512,6 +512,20 @@ def rope_quant_insert(
+@@ -512,6 +512,22 @@ def rope_quant_insert(
          return
      launch_kwargs = {"launch_pdl": False} if current_platform.is_cuda() else {}
      if kv_cache.dtype == torch.uint8:
 +        # The 288 B NVFP4 record packs FP4 with CUDA PTX
 +        # (_fp32x2_to_fp4x2, cvt.rn.satfinite.e2m1x2.f32) in
-+        # _rope_quant_insert_nvfp4_kernel; the record is SM100-only
-+        # (attention.py refuses nvfp4_ds_mla unless kv_mxfp8, which
-+        # needs family(100)), so on ROCm it can only arrive via a
-+        # direct call or a future config change. Fail cleanly instead
-+        # of a cryptic Triton compile error (Astra P2, id576).
++        # _rope_quant_insert_nvfp4_kernel. The 288 B record format is
++        # used by the SM100 and Ampere CUDA paths (attention.py
++        # _use_v41_mxfp8_kv_record also returns is_ampere()), while
++        # the PTX kernel implementation is CUDA-only, so on ROCm it
++        # can only arrive via a direct call or a future config change.
++        # Fail cleanly instead of a cryptic Triton compile error
++        # (Astra P2, id576; Sol P3).
 +        if kv_cache.shape[-1] == 288 and current_platform.is_rocm():
 +            raise RuntimeError(
 +                "rope_quant_insert with a 288-byte NVFP4 cache record "
 +                "is not supported on ROCm: the NVFP4 kernel packs FP4 "
 +                "with CUDA PTX (cvt.rn.satfinite.e2m1x2.f32); the NVFP4 "
-+                "record is SM100-only"
++                "kernel is CUDA-only"
 +            )
          kernel = {
              584: _rope_quant_insert_kernel,
              528: _rope_quant_insert_mxfp8_kernel,
 diff --git a/vllm/models/deepseek_v41/common/ops/indexer_k_store.py b/vllm/models/deepseek_v41/common/ops/indexer_k_store.py
-index e294372..500f447 100644
+index e294372..8abd122 100644
 --- a/vllm/models/deepseek_v41/common/ops/indexer_k_store.py
 +++ b/vllm/models/deepseek_v41/common/ops/indexer_k_store.py
-@@ -65,6 +65,20 @@ def indexer_k_norm_rope_store(
+@@ -65,6 +65,21 @@ def indexer_k_norm_rope_store(
      if num_tokens == 0:
          return
  
 +    # The MXFP4 branch packs FP4 with CUDA PTX (_fp32x2_to_fp4x2,
-+    # cvt.rn.satfinite.e2m1x2.f32); the ROCm readers only implement the
-+    # FP8 cache layout, and the ROCm MXFP4 path uses aiter's op
++    # cvt.rn.satfinite.e2m1x2.f32); the generic shuffled-cache
++    # readers only implement the FP8 cache layout, and the ROCm
++    # MXFP4 path uses aiter's op
 +    # (rocm_mxfp4_indexer_k_store). The SHUFFLE branch below already
 +    # raises for ROCm+fp4 when block_size > 1; this closes the
 +    # block_size == 1 hole the same way (T-1 draft 5 finding 2).

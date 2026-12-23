@@ -6,6 +6,10 @@
   PTX helper untouched, query_quant.py untouched
 - v2 adds Guard E (rope_quant_insert 288-wide NVFP4 launcher guard,
   Astra P2 id576 / Vitalya id579): 5 new checks in section 7
+- v3 moves Guard A before backend selection (Sol P2): ROCm+fp4 raises
+  even when cutlass/CuTeDSL is installed; 3 new checks in section 3
+  (total 36). Sol P3 wording fixes (SM100/Ampere record, generic
+  shuffled-cache readers) are comment/error-text only.
 - executes the REAL patched dispatcher/warmup/launcher code against stub
   torch/platform and checks every guard fires on ROCm and no CUDA/FP8
   path changes:
@@ -259,12 +263,12 @@ try:
     torch_stub = TorchStub()
 
     # --- 3. dispatcher guards -------------------------------------------------
-    def run_dispatch(rocm, use_fp4):
+    def run_dispatch(rocm, use_fp4, cutedsl=False):
         mxfp4_mock = KernelMock("MXFP4-TRITON")
         fp8_mock = KernelMock("FP8-TRITON")
         ns = {
             "torch": torch_stub,
-            "has_cutedsl": lambda: False,
+            "has_cutedsl": lambda: cutedsl,
             "current_platform": PlatformStub(rocm=rocm, cuda=not rocm),
             "MXFP4_BLOCK_SIZE": 32,
             "_FUSED_INDEXER_Q_ROPE_MXFP4_TRITON_KERNEL": mxfp4_mock,
@@ -296,6 +300,23 @@ try:
     err, m, f = run_dispatch(False, False)
     check("dispatcher CUDA+fp4=False still calls FP8 kernel",
           err is None and len(f.calls) == 1)
+    # v3 (Sol P2): ROCm+fp4 must raise even with cutlass installed.
+    # If the guard did not precede backend selection, the lazy CuTeDSL
+    # import below would raise ModuleNotFoundError here instead.
+    try:
+        err, m, f = run_dispatch(True, True, cutedsl=True)
+    except Exception as e:  # noqa: BLE001 - import must never be reached
+        err, m, f = None, KernelMock("MXFP4-TRITON"), KernelMock("FP8-TRITON")
+        print("  CuTeDSL backend reached on ROCm:", type(e).__name__, e)
+    check("dispatcher ROCm+fp4+cutedsl raises RuntimeError naming e2m1x2",
+          err is not None and "e2m1x2" in err and "ROCm" in err,
+          (err or "")[:80])
+    check("dispatcher ROCm+fp4+cutedsl does NOT call Triton kernel",
+          len(m.calls) == 0)
+    src_disp = func_src(P_IQ, "fused_indexer_q_rope_quant")
+    check("dispatcher ROCm rejection precedes has_cutedsl() (Sol P2)",
+          src_disp.index("current_platform.is_rocm()")
+          < src_disp.index("has_cutedsl()"))
 
     # --- 4. warmup exclusion --------------------------------------------------
     def run_warmup(rocm):

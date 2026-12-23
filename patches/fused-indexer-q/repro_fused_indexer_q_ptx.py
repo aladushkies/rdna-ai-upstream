@@ -27,6 +27,11 @@ launcher code against stub torch/platform:
    (fused_save_compress_norm asserts 584; the 288 path runs through
    insert_cache -> rope_quant_insert); the latent verdict itself
    still holds via the kv_mxfp8/SM100 gate in attention.py.
+7. (v3, Sol P2) `fused_indexer_q_rope_quant(use_fp4=True)` on a ROCm
+   stub with cutlass installed (has_cutedsl True) takes the NVIDIA
+   CuTeDSL backend -- has_cutedsl() only checks the package is
+   installed, not CUDA. Pre-existing backend selection, not a
+   Triton fallthrough.
 
 Exit 0 = defect reproduced at desk level. NOT a stand run.
 """
@@ -35,6 +40,7 @@ import copy
 import os
 import pathlib
 import sys
+import types
 from types import SimpleNamespace
 
 CLONE = pathlib.Path(os.environ.get("VLLM_CLONE", "/tmp/vllm-check"))
@@ -204,6 +210,36 @@ except RuntimeError as e:
 check("dispatcher ROCm+fp4 -> Triton MXFP4 kernel (PTX)",
       routed, f"mxfp4 calls={len(mxfp4_mock.calls)}")
 
+# --- 1b. CuTeDSL precedence (Sol P2): ROCm+fp4+cutedsl -> NVIDIA backend -----
+cutedsl_mock = KernelMock("CUTEDSL")
+_leaf = types.ModuleType(
+    "vllm.models.deepseek_v4.nvidia.ops.fused_indexer_q_cutedsl")
+_leaf._INDEXER_Q_MXFP4_KERNEL = cutedsl_mock
+for _name in ["vllm", "vllm.models", "vllm.models.deepseek_v4",
+              "vllm.models.deepseek_v4.nvidia",
+              "vllm.models.deepseek_v4.nvidia.ops"]:
+    sys.modules.setdefault(_name, types.ModuleType(_name))
+sys.modules["vllm.models.deepseek_v4.nvidia.ops.fused_indexer_q_cutedsl"] = _leaf
+_mxfp4_b = KernelMock("MXFP4-TRITON")
+_ns_b = {
+    "torch": torch_stub,
+    "has_cutedsl": lambda: True,
+    "current_platform": PlatformStub(rocm=True, cuda=False),
+    "MXFP4_BLOCK_SIZE": 32,
+    "_FUSED_INDEXER_Q_ROPE_MXFP4_TRITON_KERNEL": _mxfp4_b,
+    "_FUSED_INDEXER_Q_ROPE_QUANT_TRITON_KERNEL": fp8_mock,
+}
+_dispatch_b = load_func(F_IQ, "fused_indexer_q_rope_quant", _ns_b)
+try:
+    _dispatch_b(pos, q, cos_sin, w, 1.0, 0.25, use_fp4=True)
+    _cutedsl_routed = len(cutedsl_mock.calls) == 1
+except RuntimeError as e:
+    _cutedsl_routed = False
+    print("  dispatcher raised (guarded?):", e)
+check("dispatcher ROCm+fp4+cutedsl -> NVIDIA CuTeDSL backend (Sol P2)",
+      _cutedsl_routed, f"cutedsl calls={len(cutedsl_mock.calls)}, "
+      f"triton calls={len(_mxfp4_b.calls)}")
+
 # --- 2. warmup returns keys on ROCm (would trace the PTX kernel) ------------
 ns2 = {
     "torch": torch_stub,
@@ -331,6 +367,7 @@ print()
 if failed == 0:
     print("DEFECT REPRODUCED (desk): generic MXFP4 indexer paths route "
           "ROCm to PTX e2m1x2 with no guard, including the 288-wide NVFP4 "
-          "launcher; whether they are selected on RDNA is a "
+          "launcher and the CuTeDSL precedence gap; whether they are "
+          "selected on RDNA is a "
           "config/backend question (see README).")
 sys.exit(1 if failed else 0)
